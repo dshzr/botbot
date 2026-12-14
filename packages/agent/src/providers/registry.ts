@@ -43,8 +43,8 @@ export function createProvider(rec: ProviderRecord, opts: ProviderOptions): Mode
       });
     case "chatgpt_subscription":
       return chatgptSubscriptionProvider({
-        codexHome: subscriptionDirs(opts.dataDir, rec.workspaceId).codex,
-        codexBin: opts.codexBin,
+        dirs: { codex: subscriptionDirs(opts.dataDir, rec.workspaceId).codex },
+        bin: opts.codexBin,
       });
     case "fake":
       return fakeProvider();

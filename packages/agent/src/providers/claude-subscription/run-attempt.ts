@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { join } from "node:path";
 import type { Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { makeTurnDirs as makeTurnDirsIn } from "../turn-dirs.ts";
 import {
   type AgentAttemptRequest,
   type AgentAttemptResult,
@@ -38,16 +37,7 @@ function assistantText(msg: Msg): string {
     .join("");
 }
 
-/** Pasta de trabalho e `HOME` novos, dentro de `tmpRoot`; `dispose` apaga os dois. */
-export async function makeTurnDirs(tmpRoot: string) {
-  await mkdir(tmpRoot, { recursive: true });
-  const base = await mkdtemp(join(tmpRoot, "botbot-claude-"));
-  const cwd = join(base, "work");
-  const home = join(base, "home");
-  await mkdir(cwd);
-  await mkdir(home);
-  return { cwd, home, dispose: () => rm(base, { recursive: true, force: true }) };
-}
+export const makeTurnDirs = (tmpRoot: string) => makeTurnDirsIn(tmpRoot, "botbot-claude-");
 
 /** Opções de isolamento comuns a todo `query` do Botbot (turno e consulta de modelos). */
 export function isolatedOptions(args: {

@@ -4,7 +4,9 @@
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "linter": { "enabled": true, "rules": { "preset": "recommended" } },
   "css": { "parser": { "tailwindDirectives": true } },
-  "files": { "includes": ["**", "!docs", "!.superpowers"] },
+  "files": {
+    "includes": ["**", "!docs", "!.superpowers", "!packages/agent/src/providers/codex/protocol"]
+  },
   "overrides": [
     {
       "includes": ["apps/web/src/components/ui/**", "apps/web/src/hooks/**"],
