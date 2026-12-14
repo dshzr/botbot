@@ -68,6 +68,7 @@
   --color-destructive-soft: var(--destructive-soft);
   --color-destructive-strong: var(--destructive-strong);
   --color-info-soft: var(--info-soft);
+  --color-bubble-in: var(--bubble-in);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -118,6 +119,8 @@
   --atencao-soft: light-dark(rgb(255 149 0 / 0.15), rgb(255 159 10 / 0.18));
   --atencao-strong: light-dark(#c93400, #ffb340);
   --info-soft: light-dark(rgb(0 122 255 / 0.12), rgb(10 132 255 / 0.2));
+  /* Balão recebido do app Mensagens (cinza do sistema). */
+  --bubble-in: light-dark(#e9e9eb, #262629);
   --border: light-dark(rgb(60 60 67 / 0.14), rgb(84 84 88 / 0.6));
   --input: light-dark(rgb(118 118 128 / 0.12), rgb(118 118 128 / 0.24));
   --ring: light-dark(#007aff, #0a84ff);

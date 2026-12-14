@@ -2,12 +2,13 @@
 
 import { cn } from "cn";
 import { MessageCircle } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AttendantAvatar } from "@/components/attendant-avatar";
 import { BackLink } from "@/components/back-link";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -195,16 +196,15 @@ export function AttendantEditor({
             <span>Versão {version.number}</span>
           </div>
         </div>
-        {/* Espaço da janela de teste (Task 11): o botão abre o chat ao lado das seções. */}
-        <Button
-          variant="outline"
-          disabled
-          title="A janela de teste chega na próxima etapa"
-          data-slot="test-chat-trigger"
+        {/* Janela de teste: conversa com a versão salva (com alterações, o aviso de sair pergunta). */}
+        <Link
+          href={`/atendentes/${initial.id}/testar`}
+          title="Conversar com a versão salva deste atendente"
+          className={buttonVariants({ variant: "outline" })}
         >
           <MessageCircle data-icon="inline-start" />
           Testar
-        </Button>
+        </Link>
       </header>
 
       <div className="grid gap-6 pb-24 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-10">

@@ -1,6 +1,17 @@
 "use client";
 
-import { Bot, LayoutGrid, List, Pause, Play, Plus, Search, Trash2, X } from "lucide-react";
+import {
+  Bot,
+  LayoutGrid,
+  List,
+  MessageCircle,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -242,6 +253,15 @@ export function AttendantsView({
                     <TableCell className="pr-5 text-right">
                       <div className="flex justify-end gap-1">
                         <Link
+                          href={`/atendentes/${a.id}/testar`}
+                          aria-label="Conversar"
+                          title={`Conversar com ${a.name}`}
+                          className={buttonVariants({ variant: "ghost", size: "sm" })}
+                        >
+                          <MessageCircle data-icon="inline-start" />
+                          <span className="max-sm:sr-only">Conversar</span>
+                        </Link>
+                        <Link
                           href={`/atendentes/${a.id}`}
                           className={buttonVariants({ variant: "ghost", size: "sm" })}
                         >
@@ -292,9 +312,20 @@ export function AttendantsView({
                       Última mensagem: {formatDateTime(a.lastMessageAt)}
                     </p>
                   </div>
-                  <Badge variant={a.status === "active" ? "ok" : "secondary"}>
-                    {STATUS_LABEL[a.status]}
-                  </Badge>
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant={a.status === "active" ? "ok" : "secondary"}>
+                      {STATUS_LABEL[a.status]}
+                    </Badge>
+                    <Link
+                      href={`/atendentes/${a.id}/testar`}
+                      aria-label="Conversar"
+                      title={`Conversar com ${a.name}`}
+                      className={buttonVariants({ variant: "secondary", size: "sm" })}
+                    >
+                      <MessageCircle data-icon="inline-start" />
+                      Conversar
+                    </Link>
+                  </div>
                 </li>
               ))}
             </ul>

@@ -1,0 +1,88 @@
+"use client";
+
+import { useModels } from "@/components/attendant-editor/model-picker";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import type { Provider } from "@/lib/providers";
+
+export type ModelOverride = { providerId: string; model: string };
+
+/** Escolha do provedor do teste: `""` = o modelo configurado no atendente. */
+export type PickerValue = { providerId: string; model: string };
+
+const ATTENDANT = "";
+
+/**
+ * Modelo só para o teste (nunca é salvo no atendente). O padrão é o modelo do atendente;
+ * escolher um provedor mostra os modelos dele.
+ */
+export function PlaygroundModelPicker({
+  providers,
+  attendantModel,
+  value,
+  onChange,
+  disabled,
+}: {
+  providers: Provider[];
+  /** Modelo configurado no atendente (`null` = ainda sem modelo). */
+  attendantModel: { providerName: string | null; model: string } | null;
+  value: PickerValue;
+  onChange: (value: PickerValue) => void;
+  disabled?: boolean;
+}) {
+  const custom = value.providerId !== ATTENDANT;
+  const { state } = useModels(custom ? value.providerId : null);
+  const models = custom && state.status === "ok" ? state.models : [];
+  const attendantLabel = attendantModel
+    ? `Modelo do atendente (${attendantModel.model})`
+    : "Modelo do atendente (nenhum)";
+
+  return (
+    <div className="flex min-w-0 flex-wrap gap-2">
+      <NativeSelect
+        size="sm"
+        aria-label="Provedor do teste"
+        className="w-auto min-w-0 flex-1 sm:max-w-64"
+        value={value.providerId}
+        disabled={disabled}
+        onChange={(e) => onChange({ providerId: e.target.value, model: "" })}
+      >
+        <NativeSelectOption value={ATTENDANT}>{attendantLabel}</NativeSelectOption>
+        {providers.map((p) => (
+          <NativeSelectOption key={p.id} value={p.id}>
+            {p.name}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+      {custom ? (
+        <NativeSelect
+          size="sm"
+          aria-label="Modelo do teste"
+          className="w-auto min-w-0 flex-1 sm:max-w-64"
+          value={value.model}
+          disabled={disabled || state.status !== "ok"}
+          onChange={(e) => onChange({ providerId: value.providerId, model: e.target.value })}
+        >
+          <NativeSelectOption value="">
+            {state.status === "loading"
+              ? "Carregando modelos…"
+              : state.status === "error"
+                ? "Não deu para listar os modelos"
+                : "Escolha o modelo"}
+          </NativeSelectOption>
+          {models.map((m) => (
+            <NativeSelectOption key={m.id} value={m.id}>
+              {m.label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      ) : null}
+    </div>
+  );
+}
+
+/** Override a mandar para a API: só com provedor e modelo escolhidos. */
+export function overrideOf(value: PickerValue): ModelOverride | undefined {
+  return value.providerId && value.model
+    ? { providerId: value.providerId, model: value.model }
+    : undefined;
+}

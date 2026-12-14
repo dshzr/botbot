@@ -1,0 +1,189 @@
+/**
+ * Janela de teste do atendente: tipos da conversa (só na memória da página), montagem do
+ * histórico enviado e a chamada em stream a `POST /api/attendants/:id/playground` (SSE).
+ */
+import { ApiError, type Fetcher, navigation } from "./api";
+import { readSse } from "./sse";
+
+/** Limite de mensagens da API (`MAX_PLAYGROUND_MESSAGES`). */
+export const MAX_HISTORY_MESSAGES = 50;
+/** Imagens por mensagem aceitas pela API. */
+export const MAX_IMAGES_PER_MESSAGE = 4;
+/** Tamanho máximo de uma imagem anexada (antes de virar base64). */
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+/**
+ * Soma dos `data:` URLs enviados num turno. O corpo da API vai até 16 MiB: as imagens mais
+ * antigas saem do histórico antes de passar disso (o texto delas continua).
+ */
+export const IMAGE_HISTORY_BUDGET = 12 * 1024 * 1024;
+
+export type AttachedImage = { id: string; url: string; mediaType: string; name: string };
+
+export type TurnStep = {
+  type: "tool_call";
+  name: string;
+  input: unknown;
+  output: unknown;
+  error: string | null;
+  ms: number;
+};
+
+export type TurnReply = { text: string; handoff: { reason: string } | null; close: boolean };
+
+export type TurnUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  model: string;
+  usedFallback: boolean;
+};
+
+export type ContactEntry = {
+  kind: "contact";
+  id: string;
+  text: string;
+  at: string;
+  images: AttachedImage[];
+};
+export type ReplyEntry = TurnReply & { kind: "reply"; id: string; turnId: string; at: string };
+export type ErrorEntry = {
+  kind: "error";
+  id: string;
+  turnId: string;
+  message: string;
+  retryable: boolean;
+};
+export type ChatEntry = ContactEntry | ReplyEntry | ErrorEntry;
+
+export type ApiMessage = {
+  role: "contact" | "attendant";
+  text: string;
+  at: string;
+  images?: { url: string; mediaType: string }[];
+};
+
+export type PlaygroundBody = {
+  messages: ApiMessage[];
+  override?: { providerId: string; model: string };
+};
+
+export type PlaygroundEvent =
+  | { type: "step"; step: TurnStep }
+  | { type: "reply"; reply: TurnReply }
+  | { type: "usage"; usage: TurnUsage }
+  | { type: "error"; message: string };
+
+/**
+ * Conversa da página → mensagens da API: contato = o dono, atendente = respostas anteriores.
+ * Erros e respostas vazias (encerrou sem despedida) ficam de fora; só as últimas
+ * `MAX_HISTORY_MESSAGES`; imagens das mais novas para as mais antigas até o orçamento.
+ */
+export function toApiMessages(entries: readonly ChatEntry[]): ApiMessage[] {
+  const messages: ApiMessage[] = [];
+  const images: (AttachedImage[] | undefined)[] = [];
+  for (const e of entries) {
+    if (e.kind === "contact") {
+      messages.push({ role: "contact", text: e.text, at: e.at });
+      images.push(e.images);
+    } else if (e.kind === "reply" && e.text) {
+      messages.push({ role: "attendant", text: e.text, at: e.at });
+      images.push(undefined);
+    }
+  }
+  const start = Math.max(0, messages.length - MAX_HISTORY_MESSAGES);
+  const recent = messages.slice(start);
+  let budget = IMAGE_HISTORY_BUDGET;
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const own = images[start + i];
+    const msg = recent[i];
+    if (!own?.length || !msg) continue;
+    const size = own.reduce((n, img) => n + img.url.length, 0);
+    if (size > budget) continue;
+    budget -= size;
+    msg.images = own.map(({ url, mediaType }) => ({ url, mediaType }));
+  }
+  return recent;
+}
+
+function parseJson(data: string): unknown {
+  try {
+    return JSON.parse(data);
+  } catch {
+    return null;
+  }
+}
+
+async function errorBody(res: Response): Promise<unknown> {
+  const text = await res.text().catch(() => "");
+  return text ? (parseJson(text) ?? text) : undefined;
+}
+
+function codeOf(body: unknown, status: number): string {
+  const b = body as { error?: unknown } | undefined;
+  return typeof b?.error === "string" && b.error ? b.error : `http_${status}`;
+}
+
+const isAbort = (err: unknown) => err instanceof DOMException && err.name === "AbortError";
+
+/**
+ * Roda um turno na janela de teste. `onEvent` recebe cada `step`, `reply`, `usage` e `error`
+ * na ordem; resolve com `completed: true` quando chega o `done`. Erro HTTP antes do stream →
+ * `ApiError` (ex.: 409 `attendant_not_ready`); falha de rede → `ApiError` `network_error`;
+ * aborto pelo `signal` → o `AbortError` original.
+ */
+export async function streamPlayground(
+  attendantId: string,
+  body: PlaygroundBody,
+  opts: { onEvent: (event: PlaygroundEvent) => void; signal?: AbortSignal; fetcher?: Fetcher },
+): Promise<{ completed: boolean }> {
+  const fetcher = opts.fetcher ?? fetch;
+  let res: Response;
+  try {
+    res = await fetcher(`/api/attendants/${encodeURIComponent(attendantId)}/playground`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify(body),
+      credentials: "include",
+      signal: opts.signal,
+    });
+  } catch (err) {
+    if (isAbort(err) || opts.signal?.aborted) throw err;
+    throw new ApiError(0, "network_error");
+  }
+  if (!res.ok || !res.body) {
+    const data = await errorBody(res);
+    if (res.status === 401) navigation.toLogin();
+    throw new ApiError(res.status, codeOf(data, res.status), data);
+  }
+
+  try {
+    for await (const { event, data } of readSse(res.body)) {
+      const payload = parseJson(data);
+      switch (event) {
+        case "step":
+          opts.onEvent({ type: "step", step: payload as TurnStep });
+          break;
+        case "reply":
+          opts.onEvent({ type: "reply", reply: payload as TurnReply });
+          break;
+        case "usage":
+          opts.onEvent({ type: "usage", usage: payload as TurnUsage });
+          break;
+        case "error": {
+          const message = (payload as { message?: unknown } | null)?.message;
+          opts.onEvent({
+            type: "error",
+            message: typeof message === "string" && message ? message : "O turno falhou.",
+          });
+          break;
+        }
+        case "done":
+          return { completed: true };
+      }
+    }
+  } catch (err) {
+    if (isAbort(err) || opts.signal?.aborted) throw err;
+    return { completed: false };
+  }
+  return { completed: false };
+}
