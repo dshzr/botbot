@@ -1,0 +1,98 @@
+import { defaultAttendantConfig } from "@botbot/core/attendant-config";
+import { describe, expect, it } from "vitest";
+import type { AttendantDetail } from "@/lib/attendants";
+import {
+  draftFromDetail,
+  errorsFromIssues,
+  isDirty,
+  sectionOfPath,
+  toPayload,
+  validateDraft,
+} from "./draft";
+
+function detail(): AttendantDetail {
+  return {
+    id: "0193b0c4-0000-7000-8000-000000000001",
+    name: "Ana",
+    avatarUrl: null,
+    status: "active",
+    lastMessageAt: null,
+    createdAt: "2026-12-14T12:00:00.000Z",
+    updatedAt: "2026-12-14T12:00:00.000Z",
+    config: defaultAttendantConfig("Ana"),
+    version: { id: "0193b0c4-0000-7000-8000-000000000002", number: 1 },
+  };
+}
+
+describe("draft do editor", () => {
+  it("rascunho igual ao salvo não está sujo; mudar instruções suja", () => {
+    const saved = draftFromDetail(detail());
+    const draft = structuredClone(saved);
+    expect(isDirty(draft, saved)).toBe(false);
+    draft.config.prompt.instructions = "Outra coisa";
+    expect(isDirty(draft, saved)).toBe(true);
+  });
+
+  it("payload descarta entradas vazias das listas e troca textos vazios por null", () => {
+    const draft = draftFromDetail(detail());
+    draft.avatarUrl = "  ";
+    draft.config.safety.forbiddenTopics = ["política", "  ", ""];
+    draft.config.safety.handoff.keywords = [" atendente "];
+    draft.config.prompt.welcomeMessage = "   ";
+    draft.config.safety.farewellMessage = "";
+    draft.config.model.providerId = "";
+    draft.config.model.model = "";
+    const payload = toPayload(draft);
+    expect(payload.avatarUrl).toBeNull();
+    expect(payload.config.safety.forbiddenTopics).toEqual(["política"]);
+    expect(payload.config.safety.handoff.keywords).toEqual(["atendente"]);
+    expect(payload.config.prompt.welcomeMessage).toBeNull();
+    expect(payload.config.safety.farewellMessage).toBeNull();
+    expect(payload.config.model.providerId).toBeNull();
+    expect(payload.config.model.model).toBeNull();
+  });
+
+  it("valida no cliente com mensagens em português por campo", () => {
+    const draft = draftFromDetail(detail());
+    draft.name = " ";
+    draft.avatarUrl = "ftp://x";
+    draft.config.model.maxOutputTokens = 10;
+    draft.config.safety.handoff.afterUnknownAnswers = Number.NaN;
+    const errors = validateDraft(draft);
+    expect(errors.name).toBe("Informe o nome.");
+    expect(errors.avatarUrl).toBe("Use um endereço http(s) válido.");
+    expect(errors["model.maxOutputTokens"]).toBe("Entre 64 e 32.000.");
+    expect(errors["safety.handoff.afterUnknownAnswers"]).toBe("Entre 1 e 10.");
+    expect(validateDraft(draftFromDetail(detail()))).toEqual({});
+  });
+
+  it("reserva ligada exige provedor e modelo", () => {
+    const draft = draftFromDetail(detail());
+    draft.config.model.fallback = { providerId: "", model: "" };
+    const errors = validateDraft(draft);
+    expect(errors["model.fallback.providerId"]).toBeDefined();
+    expect(errors["model.fallback.model"]).toBeDefined();
+  });
+
+  it("issues da API (caminho em pontos) viram erros por campo; índices de lista caem na lista", () => {
+    expect(
+      errorsFromIssues([
+        { path: "model.maxOutputTokens", message: "Too small" },
+        { path: "safety.forbiddenTopics.2", message: "Too small" },
+        { path: "prompt.whatever", message: "Invalid" },
+      ]),
+    ).toEqual({
+      "model.maxOutputTokens": "Entre 64 e 32.000.",
+      "safety.forbiddenTopics": "Remova os itens vazios.",
+      "prompt.whatever": "Valor inválido.",
+    });
+  });
+
+  it("cada caminho cai na sua seção", () => {
+    expect(sectionOfPath("name")).toBe("prompt");
+    expect(sectionOfPath("avatarUrl")).toBe("prompt");
+    expect(sectionOfPath("model.fallback.model")).toBe("modelo");
+    expect(sectionOfPath("safety.handoff.keywords")).toBe("seguranca");
+    expect(sectionOfPath("tools.builtin.handoff")).toBe("ferramentas");
+  });
+});

@@ -1,30 +1,17 @@
-import { Bot } from "lucide-react";
 import type { Metadata } from "next";
-import Link from "next/link";
-import { EmptyState } from "@/components/empty-state";
-import { PageHeader } from "@/components/page-header";
-import { buttonVariants } from "@/components/ui/button";
+import { redirect } from "next/navigation";
+import type { AttendantSummary } from "@/lib/attendants";
+import type { Provider } from "@/lib/providers";
+import { serverGetJson } from "@/lib/server-api";
+import { AttendantsView } from "./attendants-view";
 
 export const metadata: Metadata = { title: "Atendentes IA" };
 
-export default function AtendentesPage() {
-  return (
-    <>
-      <PageHeader title="Atendentes IA" subtitle="Quem responde seus clientes, com suas regras." />
-      <EmptyState
-        icon={Bot}
-        title="Nenhum atendente ainda"
-        action={
-          <Link
-            href="/configuracoes/provedores"
-            className={buttonVariants({ variant: "secondary" })}
-          >
-            Configurar provedores de IA
-          </Link>
-        }
-      >
-        Comece cadastrando um provedor de IA. Depois você cria o primeiro atendente aqui.
-      </EmptyState>
-    </>
-  );
+export default async function AtendentesPage() {
+  const [attendants, providers] = await Promise.all([
+    serverGetJson<AttendantSummary[]>("/api/attendants"),
+    serverGetJson<Provider[]>("/api/providers"),
+  ]);
+  if (!attendants || !providers) redirect("/entrar");
+  return <AttendantsView initial={attendants} hasProviders={providers.length > 0} />;
 }

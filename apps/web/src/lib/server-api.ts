@@ -47,3 +47,14 @@ export async function serverGetJson<T>(path: string): Promise<T | null> {
   if (!res.ok) throw new Error(`GET ${path} → ${res.status}`);
   return (await res.json()) as T;
 }
+
+/** GET autenticado que distingue "sem sessão" (401) de "não existe" (404). Outros erros sobem. */
+export async function serverGetJsonOrMissing<T>(
+  path: string,
+): Promise<{ status: "ok"; data: T } | { status: "unauthorized" | "not_found" }> {
+  const res = await serverGet(path);
+  if (res.status === 401) return { status: "unauthorized" };
+  if (res.status === 404) return { status: "not_found" };
+  if (!res.ok) throw new Error(`GET ${path} → ${res.status}`);
+  return { status: "ok", data: (await res.json()) as T };
+}

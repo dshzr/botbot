@@ -1,24 +1,13 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { OWNER, setTheme } from "../owner.ts";
 
 // Um fluxo só, em ordem: o banco começa limpo (start-api.ts recria `botbot_e2e`).
 test.describe.configure({ mode: "serial" });
 
-const OWNER = {
-  name: "Wellington",
-  email: "dono@example.com",
-  password: "senha-forte-123",
-  workspace: "Loja de Teste",
-};
 const KEY = "sk-or-teste-1234";
 
 /** Pasta das capturas de tela (opcional): `E2E_SCREENS_DIR=/caminho pnpm e2e`. */
 const SCREENS = process.env.E2E_SCREENS_DIR;
-
-async function setTheme(page: Page, tema: "claro" | "escuro") {
-  const { hostname } = new URL(page.url());
-  await page.context().addCookies([{ name: "tema", value: tema, domain: hostname, path: "/" }]);
-  await page.reload();
-}
 
 test("dono configura, sai, entra e cadastra o OpenRouter sem a chave vazar", async ({ page }) => {
   // Banco limpo: a raiz manda para o primeiro acesso.
@@ -147,7 +136,7 @@ test("Configurações → Conta altera nome, fuso e senha", async ({ page }) => 
   await expect(page.getByLabel("Fuso horário")).toHaveValue("America/Manaus");
 
   // Troca de senha (Better Auth): senha atual errada falha; a certa troca e vale no próximo login.
-  const NEW_PASSWORD = "outra-senha-456";
+  const NEW_PASSWORD = OWNER.newPassword;
   await page.getByLabel("Senha atual").fill("senha-errada-999");
   await page.getByLabel("Nova senha", { exact: true }).fill(NEW_PASSWORD);
   await page.getByLabel("Confirmar nova senha").fill(NEW_PASSWORD);
