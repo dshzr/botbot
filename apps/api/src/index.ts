@@ -21,6 +21,8 @@ const app = buildServer({
 const port = Number(new URL(env.API_URL).port || 3001);
 const host = env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1";
 
+queue.on("error", (err) => app.log.error({ errorType: err.name }, "erro na fila"));
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     await app.close();

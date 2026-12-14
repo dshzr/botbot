@@ -18,7 +18,7 @@ export const KnowledgeJobSchema = z.discriminatedUnion("name", [
   }),
   z.object({
     name: z.literal("reindex-workspace"),
-    data: z.object({ workspaceId: id }),
+    data: z.object({ workspaceId: id, onlyPending: z.boolean().optional() }),
   }),
 ]);
 export type KnowledgeJob = z.infer<typeof KnowledgeJobSchema>;
@@ -50,7 +50,8 @@ export function createKnowledgeQueue(valkeyUrl: string, name = KNOWLEDGE_QUEUE):
  * `jobId` determinístico por fonte/entrada/workspace: enquanto houver um job da mesma fonte
  * esperando, outro igual é ignorado pelo BullMQ. Jobs concluídos ou esgotados são removidos
  * (o resultado fica no banco), senão o mesmo id nunca mais poderia ser enfileirado.
- * Limite conhecido: pedido novo enquanto o job da mesma fonte está rodando é ignorado.
+ * Pedido ignorado enquanto o job roda não se perde: o job confere no fim se o pai ou o modelo
+ * mudaram e refaz o trabalho.
  */
 export function knowledgeJobId(job: KnowledgeJob): string {
   switch (job.name) {
@@ -63,7 +64,18 @@ export function knowledgeJobId(job: KnowledgeJob): string {
   }
 }
 
-export async function enqueueKnowledge(queue: KnowledgeQueue, job: KnowledgeJob): Promise<void> {
+/** Espera máxima pelo `Queue.add`: com o Valkey fora do ar o BullMQ espera a conexão para sempre. */
+export const ENQUEUE_TIMEOUT_MS = 5000;
+
+export class EnqueueTimeoutError extends Error {
+  override name = "EnqueueTimeoutError";
+}
+
+export async function enqueueKnowledge(
+  queue: Pick<KnowledgeQueue, "add">,
+  job: KnowledgeJob,
+  timeoutMs = ENQUEUE_TIMEOUT_MS,
+): Promise<void> {
   const parsed = KnowledgeJobSchema.parse(job);
   const opts: JobsOptions = {
     jobId: knowledgeJobId(parsed),
@@ -72,5 +84,16 @@ export async function enqueueKnowledge(queue: KnowledgeQueue, job: KnowledgeJob)
     removeOnComplete: true,
     removeOnFail: true,
   };
-  await queue.add(parsed.name, parsed.data as never, opts);
+  const adding = queue.add(parsed.name, parsed.data as never, opts);
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new EnqueueTimeoutError("fila não respondeu")), timeoutMs);
+  });
+  try {
+    await Promise.race([adding, timeout]);
+  } finally {
+    clearTimeout(timer);
+    // O `add` pendente pode falhar depois do timeout: sem isso viraria rejeição não tratada.
+    adding.catch(() => {});
+  }
 }
