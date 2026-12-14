@@ -178,7 +178,7 @@ por workspace; o Botbot nunca lê nem guarda a credencial.
   - `chatgptSubscriptionProvider(deps: { dirs: { codex: string }; bin?: string; tmpRoot?: string }): AgentProvider`.
   - `AppServerClient` (JSON-RPC por stdio sobre o processo `codex app-server`, tipado pelo protocolo
     gerado): inicializa, abre conversa/thread com `cwd` temporário, sandbox **somente leitura**,
-    política de aprovação **nunca pedir**/negar, instruções do Botbot como instruções base, servidor
+    instruções do Botbot como instruções base, servidor
     MCP `botbot`; a ferramenta de shell/execução **desligada** pela configuração se o protocolo ou a
     config do Codex permitir, e a política de aprovação que **pede aprovação para todo comando**
     (nunca a que executa sem perguntar), para que qualquer tentativa chegue ao Botbot e seja negada;
