@@ -61,17 +61,26 @@ export async function createOwner(db: Db, input: OwnerInput): Promise<Identity> 
   });
 }
 
-/** Workspace do usuário da sessão (o dono tem exatamente um). */
-export async function findWorkspaceOf(
+export type Role = (typeof memberships.$inferSelect)["role"];
+
+/** Workspace e papel do usuário da sessão (o dono tem exatamente um). */
+export async function findMembershipOf(
   db: Db,
   userId: string,
-): Promise<Identity["workspace"] | null> {
+): Promise<{ workspace: Identity["workspace"]; role: Role } | null> {
   const [row] = await db
-    .select({ id: workspaces.id, name: workspaces.name, timezone: workspaces.timezone })
+    .select({
+      id: workspaces.id,
+      name: workspaces.name,
+      timezone: workspaces.timezone,
+      role: memberships.role,
+    })
     .from(memberships)
     .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
     .where(eq(memberships.userId, userId))
     .orderBy(memberships.createdAt)
     .limit(1);
-  return row ?? null;
+  if (!row) return null;
+  const { role, ...workspace } = row;
+  return { workspace, role };
 }

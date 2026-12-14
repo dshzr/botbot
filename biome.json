@@ -3,5 +3,25 @@
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "linter": { "enabled": true, "rules": { "preset": "recommended" } },
-  "files": { "includes": ["**", "!docs", "!.superpowers"] }
+  "css": { "parser": { "tailwindDirectives": true } },
+  "files": { "includes": ["**", "!docs", "!.superpowers"] },
+  "overrides": [
+    {
+      "includes": ["apps/web/src/components/ui/**", "apps/web/src/hooks/**"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "useSemanticElements": "off",
+            "noLabelWithoutControl": "off"
+          },
+          "suspicious": {
+            "noArrayIndexKey": "off",
+            "noDocumentCookie": "off",
+            "noDoubleEquals": "off"
+          },
+          "correctness": { "useExhaustiveDependencies": "off" }
+        }
+      }
+    }
+  ]
 }

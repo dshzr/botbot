@@ -5,4 +5,4 @@ export { createDb, type Db, type DbExecutor } from "./client.ts";
 export { newId } from "./ids.ts";
 export { migrationsFolder, runMigrations } from "./migrate.ts";
 export * from "./schema/index.ts";
-export { type AttendantPatch, type Scoped, scoped } from "./scoped.ts";
+export { type AttendantPatch, type Scoped, scoped, type WorkspacePatch } from "./scoped.ts";

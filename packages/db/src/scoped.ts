@@ -3,6 +3,7 @@ import type { DbExecutor } from "./client.ts";
 import { aiModelsCache, aiProviders } from "./schema/ai.ts";
 import { attendants, attendantVersions } from "./schema/attendants.ts";
 import { agentRuns } from "./schema/runs.ts";
+import { workspaces } from "./schema/workspaces.ts";
 
 type Managed = "id" | "workspaceId" | "createdAt" | "updatedAt";
 
@@ -14,6 +15,7 @@ export type NewAttendantVersion = Omit<typeof attendantVersions.$inferInsert, Ma
 export type NewProvider = Omit<typeof aiProviders.$inferInsert, Managed>;
 export type ProviderPatch = Partial<NewProvider>;
 export type NewRun = Omit<typeof agentRuns.$inferInsert, Managed>;
+export type WorkspacePatch = Partial<Pick<typeof workspaces.$inferInsert, "name" | "timezone">>;
 
 /** Remove do patch o que o chamador nunca pode alterar. */
 function sanitize<T extends object>(patch: T): T {
@@ -58,6 +60,25 @@ export function scoped(db: DbExecutor, workspaceId: string) {
 
   return {
     workspaceId,
+
+    /** O próprio workspace (só nome e fuso são editáveis). */
+    workspace: {
+      get: async () => {
+        const [row] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId));
+        return row ?? null;
+      },
+      update: async (patch: WorkspacePatch) => {
+        const set: WorkspacePatch = {};
+        if (patch.name !== undefined) set.name = patch.name;
+        if (patch.timezone !== undefined) set.timezone = patch.timezone;
+        const [row] = await db
+          .update(workspaces)
+          .set({ ...set, updatedAt: new Date() })
+          .where(eq(workspaces.id, workspaceId))
+          .returning();
+        return row ?? null;
+      },
+    },
 
     attendants: {
       list: () =>

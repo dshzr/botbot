@@ -17,6 +17,7 @@ import { meRoutes } from "./routes/me.ts";
 import { playgroundRoutes } from "./routes/playground.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { setupRoutes } from "./routes/setup.ts";
+import { workspaceRoutes } from "./routes/workspace.ts";
 
 export type ServerDeps = {
   db: Db;
@@ -65,6 +66,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.register(authRoutes, { auth, env });
   app.register(setupRoutes, { db, auth, env });
   app.register(meRoutes);
+  app.register(workspaceRoutes, { db });
   app.register(providerRoutes, { db, keys: deps.keys, env });
   app.register(attendantRoutes, { db });
   app.register(playgroundRoutes, {

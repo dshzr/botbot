@@ -1,0 +1,20 @@
+{
+  "name": "@botbot/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "playwright test -c playwright.config.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@botbot/db": "workspace:*",
+    "postgres": "4.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

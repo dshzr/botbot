@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "turbo run dev",
     "test": "vitest run",
+    "e2e": "pnpm --filter @botbot/e2e test",
     "lint": "biome check .",
     "format": "biome format --write .",
     "typecheck": "turbo run typecheck",

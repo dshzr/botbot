@@ -2,9 +2,9 @@ import type { Db } from "@botbot/db";
 import { fromNodeHeaders } from "better-auth/node";
 import fp from "fastify-plugin";
 import type { Auth } from "../auth.ts";
-import { findWorkspaceOf, type Identity } from "../services/bootstrap.ts";
+import { findMembershipOf, type Identity, type Role } from "../services/bootstrap.ts";
 
-export type RequestCtx = { userId: string; workspaceId: string };
+export type RequestCtx = { userId: string; workspaceId: string; role: Role };
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -35,10 +35,11 @@ export const sessionPlugin = fp<{ auth: Auth; db: Db }>(async (app, { auth, db }
 
     const found = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
     if (!found) return reply.code(401).send({ error: "unauthorized" });
-    const workspace = await findWorkspaceOf(db, found.user.id);
-    if (!workspace) return reply.code(401).send({ error: "unauthorized" });
+    const membership = await findMembershipOf(db, found.user.id);
+    if (!membership) return reply.code(401).send({ error: "unauthorized" });
+    const { workspace, role } = membership;
 
-    request.ctx = { userId: found.user.id, workspaceId: workspace.id };
+    request.ctx = { userId: found.user.id, workspaceId: workspace.id, role };
     request.identity = {
       user: { id: found.user.id, name: found.user.name, email: found.user.email },
       workspace,

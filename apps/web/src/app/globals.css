@@ -1,0 +1,229 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/*
+ * Design system do Botbot: estilo Apple (iOS 27 / Liquid Glass) sobre shadcn/ui.
+ * Fonte única dos tokens (cores, raios, vidro, sombras, tipografia e espaçamentos) — as telas
+ * usam só estas variáveis e utilitários. Nota de referência no vault:
+ * "Design system iOS 27 (Liquid Glass) para web".
+ */
+
+/* `dark:` vale quando o tema é escuro: forçado pelo seletor ou automático com o sistema no escuro. */
+@custom-variant dark {
+  &:where(html[data-tema="escuro"], html[data-tema="escuro"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(html:not([data-tema="claro"]), html:not([data-tema="claro"]) *) {
+      @slot;
+    }
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", Inter, "Segoe UI", system-ui,
+    sans-serif;
+  --font-mono: "SF Mono", SFMono-Regular, ui-monospace, Menlo, "Geist Mono", monospace;
+  --font-heading: var(--font-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  /* Status: ponto/ícone, fundo do selo e texto do selo. */
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-ok-strong: var(--ok-strong);
+  --color-atencao: var(--atencao);
+  --color-atencao-soft: var(--atencao-soft);
+  --color-atencao-strong: var(--atencao-strong);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-strong: var(--destructive-strong);
+  --color-info-soft: var(--info-soft);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  /* Raios nomeados do iOS: cartão, folha (diálogo), painel de vidro, linha de opção. */
+  --radius-card: 22px;
+  --radius-sheet: 32px;
+  --radius-panel: 28px;
+  --radius-row: 18px;
+  --radius-icon: 9px;
+  /* Tipografia: título grande 34, título 22/20, corpo 17/15, legenda 13, rótulo de aba 10. */
+  --text-large-title: 2.125rem;
+  --text-title: 1.375rem;
+  --text-headline: 1.0625rem;
+  --text-body: 0.9375rem;
+  --text-footnote: 0.8125rem;
+  --text-caption: 0.625rem;
+}
+
+:root {
+  /* Cores do sistema da Apple. Cada cor é light-dark(claro, escuro): o color-scheme do <html>
+     escolhe — automático segue o sistema, data-tema="claro"/"escuro" (cookie "tema") força. */
+  color-scheme: light dark;
+  --background: light-dark(#f2f2f7, #000000);
+  --foreground: light-dark(#000000, #ffffff);
+  --card: light-dark(#ffffff, #1c1c1e);
+  --card-foreground: light-dark(#000000, #ffffff);
+  --popover: light-dark(#ffffff, #2c2c2e);
+  --popover-foreground: light-dark(#000000, #ffffff);
+  --primary: light-dark(#007aff, #0a84ff);
+  --primary-foreground: #ffffff;
+  --secondary: light-dark(rgb(120 120 128 / 0.12), rgb(120 120 128 / 0.32));
+  --secondary-foreground: light-dark(#000000, #ffffff);
+  --muted: light-dark(rgb(118 118 128 / 0.12), rgb(118 118 128 / 0.24));
+  --muted-foreground: light-dark(rgb(60 60 67 / 0.6), rgb(235 235 245 / 0.6));
+  --accent: light-dark(rgb(118 118 128 / 0.12), rgb(118 118 128 / 0.24));
+  --accent-foreground: light-dark(#000000, #ffffff);
+  --destructive: light-dark(#ff3b30, #ff453a);
+  --destructive-soft: light-dark(rgb(255 59 48 / 0.12), rgb(255 69 58 / 0.18));
+  --destructive-strong: light-dark(#d70015, #ff6961);
+  --ok: light-dark(#34c759, #30d158);
+  --ok-soft: light-dark(rgb(52 199 89 / 0.15), rgb(48 209 88 / 0.18));
+  --ok-strong: light-dark(#248a3d, #30db5b);
+  --atencao: light-dark(#ff9500, #ff9f0a);
+  --atencao-soft: light-dark(rgb(255 149 0 / 0.15), rgb(255 159 10 / 0.18));
+  --atencao-strong: light-dark(#c93400, #ffb340);
+  --info-soft: light-dark(rgb(0 122 255 / 0.12), rgb(10 132 255 / 0.2));
+  --border: light-dark(rgb(60 60 67 / 0.14), rgb(84 84 88 / 0.6));
+  --input: light-dark(rgb(118 118 128 / 0.12), rgb(118 118 128 / 0.24));
+  --ring: light-dark(#007aff, #0a84ff);
+  --chart-1: light-dark(#007aff, #0a84ff);
+  --chart-2: #5ac8fa;
+  --chart-3: #5856d6;
+  --chart-4: #af52de;
+  --chart-5: #8e8e93;
+  --radius: 0.875rem;
+  --sidebar: transparent;
+  --sidebar-foreground: light-dark(#000000, #ffffff);
+  --sidebar-primary: light-dark(#007aff, #0a84ff);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: light-dark(rgb(118 118 128 / 0.12), rgb(118 118 128 / 0.24));
+  --sidebar-accent-foreground: light-dark(#000000, #ffffff);
+  --sidebar-border: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.1));
+  --sidebar-ring: light-dark(#007aff, #0a84ff);
+  --sidebar-width: 16rem;
+  /* Vidro (Liquid Glass): só no que flutua — barra lateral, tab bar, diálogos, toasts, login. */
+  --glass: light-dark(rgb(255 255 255 / 0.6), rgb(44 44 46 / 0.55));
+  --glass-strong: light-dark(rgb(255 255 255 / 0.82), rgb(44 44 46 / 0.8));
+  --glass-edge: light-dark(rgb(255 255 255 / 0.75), rgb(255 255 255 / 0.12));
+  --glass-blur: 28px;
+  --glass-blur-strong: 40px;
+  --glass-shadow:
+    0 8px 32px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.5)),
+    0 1px 2px light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0.3));
+  --surface-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 0.03), transparent);
+  --primary-shadow: 0 4px 14px rgb(0 122 255 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.25);
+  /* Espaçamento das telas: largura máxima e respiro do topo. */
+  --page-max-width: 64rem;
+}
+
+:root[data-tema="claro"] {
+  color-scheme: light;
+}
+
+:root[data-tema="escuro"] {
+  color-scheme: dark;
+}
+
+/* Liquid Glass: vidro fosco com brilho na borda. */
+@utility glass {
+  background-color: var(--glass);
+  border: 0.5px solid var(--glass-edge);
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.35), rgb(255 255 255 / 0.08));
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+}
+
+@utility glass-strong {
+  background-color: var(--glass-strong);
+  border: 0.5px solid var(--glass-edge);
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.35), rgb(255 255 255 / 0.08));
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(180%);
+}
+
+/* Título grande das telas do iOS. */
+@utility large-title {
+  font-size: var(--text-large-title);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+/* Cabeçalho de seção de lista agrupada (fora do cartão, 13px maiúsculo cinza). */
+@utility section-label {
+  font-size: var(--text-footnote);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--muted-foreground);
+  padding-inline: 1.25rem;
+}
+
+/* Ícone do app: quadrado arredondado com gradiente azul. */
+@utility app-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  border-radius: var(--radius-icon);
+  background-image: linear-gradient(to bottom, #5ac8fa, #007aff);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-background text-foreground;
+    /* Manchas de cor bem fracas atrás do vidro, como o papel de parede do iOS. */
+    background-image:
+      radial-gradient(60rem 40rem at 0% -10%, rgb(0 122 255 / 0.1), transparent 60%),
+      radial-gradient(50rem 36rem at 100% 0%, rgb(175 82 222 / 0.08), transparent 60%),
+      radial-gradient(50rem 40rem at 50% 110%, rgb(52 199 89 / 0.06), transparent 60%);
+    background-attachment: fixed;
+  }
+}
