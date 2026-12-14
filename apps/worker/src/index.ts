@@ -28,14 +28,20 @@ const worker = startWorker(
   },
   env.VALKEY_URL,
 );
+queue.on("error", (err) => log.error({ errorType: err.name }, "erro na fila"));
 log.info("worker de conhecimento no ar");
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     // `close()` espera os jobs em andamento terminarem.
-    await worker.close();
-    await queue.close();
-    await db.close();
-    process.exit(0);
+    try {
+      await worker.close();
+      await queue.close();
+      await db.close();
+      process.exit(0);
+    } catch (err) {
+      log.error({ errorType: err instanceof Error ? err.name : typeof err }, "falha ao encerrar");
+      process.exit(1);
+    }
   });
 }

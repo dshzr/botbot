@@ -283,4 +283,78 @@ describe("index-source", () => {
       "Este endereço não pode ser acessado (rede interna ou endereço inválido).",
     );
   });
+
+  it("modelo trocado durante o job: no fim os pedaços estão no modelo novo (I1)", async () => {
+    const { db, source, data } = await setup({ name: "guia.md", mediaType: "text/markdown" });
+    let calls = 0;
+    const vec = (texts: string[]) => texts.map(() => new Array<number>(1024).fill(0.1));
+    const deps = env.deps({
+      // 1ª resolução (início): m1; 2ª (checagem pós-gravação): já m2; 3ª (nova rodada): m2.
+      embedderFor: async () => {
+        calls++;
+        const model = calls === 1 ? "m1" : "m2";
+        return { model, embed: async (texts) => vec(texts) };
+      },
+    });
+    await indexSource(deps, data, { final: true });
+    const chunks = await chunksOf(db, source.id);
+    expect(chunks.length).toBeGreaterThan(0);
+    expect(new Set(chunks.map((c) => c.embeddingModel))).toEqual(new Set(["m2"]));
+  });
+
+  it("página sem texto tem mensagem própria (não fala de imagem escaneada) (M1)", async () => {
+    const db = t.db();
+    const ws = await makeWorkspace(db);
+    const faq = await makeFaq(db, ws.id);
+    const s = scoped(db, ws.id);
+    const source = await s.knowledgeSources.insert({
+      faqId: faq.id,
+      kind: "url",
+      title: "spa.exemplo.com",
+      url: "https://spa.exemplo.com/",
+    });
+    const fetchImpl = (async () =>
+      new Response("<html><body><div id='root'></div></body></html>", {
+        headers: { "content-type": "text/html" },
+      })) as unknown as typeof fetch;
+    await indexSource(
+      env.deps({ fetchImpl }),
+      { workspaceId: ws.id, sourceId: source.id },
+      { final: false },
+    );
+    const row = await s.knowledgeSources.get(source.id);
+    expect(row?.status).toBe("erro");
+    expect(row?.error).toBe("Não achei texto nesta página (ela pode depender de JavaScript).");
+  });
+
+  it("URL: o <title> da página vira o título da fonte, se ainda for o host (M7)", async () => {
+    const db = t.db();
+    const ws = await makeWorkspace(db);
+    const faq = await makeFaq(db, ws.id);
+    const s = scoped(db, ws.id);
+    const mk = (title: string) =>
+      s.knowledgeSources.insert({
+        faqId: faq.id,
+        kind: "url",
+        title,
+        url: "https://loja.com.br/a",
+      });
+    const [auto, custom] = [await mk("loja.com.br"), await mk("Meu nome")];
+    const fetchImpl = (async () =>
+      new Response(
+        "<html><head><title>Troca e devolução</title></head><body><p>Em 7 dias.</p></body></html>",
+        {
+          headers: { "content-type": "text/html" },
+        },
+      )) as unknown as typeof fetch;
+    for (const src of [auto, custom]) {
+      await indexSource(
+        env.deps({ fetchImpl }),
+        { workspaceId: ws.id, sourceId: src.id },
+        { final: false },
+      );
+    }
+    expect((await s.knowledgeSources.get(auto.id))?.title).toBe("Troca e devolução");
+    expect((await s.knowledgeSources.get(custom.id))?.title).toBe("Meu nome");
+  });
 });

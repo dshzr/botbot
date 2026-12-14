@@ -21,6 +21,9 @@ export const PAGE_MESSAGES: Record<PageErrorCode, string> = {
   pagina_indisponivel: "Não consegui abrir a página. Confira o endereço e tente de novo.",
 };
 
+export const URL_NO_TEXT_MESSAGE =
+  "Não achei texto nesta página (ela pode depender de JavaScript).";
+
 export const MISSING_FILE_MESSAGE = "O arquivo original não foi encontrado. Envie-o de novo.";
 export const UNKNOWN_MESSAGE =
   "Não consegui processar esta fonte por um erro inesperado. Tente de novo.";

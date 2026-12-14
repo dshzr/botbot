@@ -73,6 +73,118 @@ describe("index-entry", () => {
   });
 });
 
+describe("index-entry: edição durante o job e falha final", () => {
+  const vec = (texts: string[]) => texts.map(() => new Array<number>(1024).fill(0.1));
+
+  it("edição enquanto o job embute: no fim o pedaço tem o texto novo (I1)", async () => {
+    const { db, s, entry, data } = await setup();
+    let first = true;
+    const deps = env.deps({
+      embedderFor: async () => ({
+        model: "m",
+        embed: async (texts) => {
+          if (first) {
+            first = false;
+            // O pedido de reindexar seria ignorado pela fila (job ativo): a edição só está no banco.
+            await s.faqEntries.update(entry.id, { answer: "Resposta nova." });
+          }
+          return vec(texts);
+        },
+      }),
+    });
+    await indexEntry(deps, data);
+    const chunks = await chunksOf(db, entry.id);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]?.text).toContain("Resposta nova.");
+  });
+
+  it("troca de modelo durante o job: termina com o modelo novo (I1)", async () => {
+    const { db, entry, data } = await setup();
+    let calls = 0;
+    const deps = env.deps({
+      embedderFor: async () => {
+        calls++;
+        return { model: calls === 1 ? "m1" : "m2", embed: async (texts) => vec(texts) };
+      },
+    });
+    await indexEntry(deps, data);
+    expect((await chunksOf(db, entry.id))[0]?.embeddingModel).toBe("m2");
+  });
+
+  it("falha final: grava o pedaço sem vetor (achável por texto) e o status conta erro (I3)", async () => {
+    const { db, s, ws, entry, data } = await setup();
+    const failing = env.deps({
+      embedderFor: async () => ({
+        model: "x",
+        embed: async () => {
+          throw new EmbeddingError("indisponivel", "fora", 503);
+        },
+      }),
+    });
+    // Antes da última tentativa só relança, sem tocar no banco.
+    await expect(indexEntry(failing, data, { final: false })).rejects.toBeInstanceOf(
+      EmbeddingError,
+    );
+    expect(await chunksOf(db, entry.id)).toHaveLength(0);
+
+    await expect(indexEntry(failing, data, { final: true })).rejects.toBeInstanceOf(EmbeddingError);
+    const [chunk] = await chunksOf(db, entry.id);
+    expect(chunk?.embedding).toBeNull();
+    expect(chunk?.embeddingModel).toBeNull();
+    expect((await s.knowledge.indexStatus("bge-m3")).entries).toMatchObject({
+      failed: 1,
+      indexed: 0,
+    });
+
+    // A busca textual ainda acha a entrada.
+    const hits = await s.knowledge.hybridSearch({
+      faqIds: [entry.faqId],
+      embedding: new Array<number>(1024).fill(0.1),
+      embeddingModel: "bge-m3",
+      text: "horário",
+      limit: 5,
+    });
+    expect(hits.map((h) => h.chunkId)).toContain(chunk?.id);
+
+    // Repetir com o serviço de volta troca o pedaço e zera o erro.
+    await indexEntry(env.deps(), data);
+    expect((await s.knowledge.indexStatus("bge-m3")).entries).toMatchObject({
+      failed: 0,
+      indexed: 1,
+    });
+    void ws;
+  });
+
+  it("reindex-workspace com onlyPending só enfileira o que falta", async () => {
+    const { ws, faq, s, entry } = await setup();
+    const done = await s.faqEntries.insert({ faqId: faq.id, question: "Outra?", answer: "Sim" });
+    await indexEntry(env.deps(), { workspaceId: ws.id, entryId: done.id });
+    const ready = await s.knowledgeSources.insert({
+      faqId: faq.id,
+      kind: "url",
+      title: "ok",
+      status: "pronto",
+    });
+    const broken = await s.knowledgeSources.insert({
+      faqId: faq.id,
+      kind: "url",
+      title: "ruim",
+      status: "erro",
+    });
+    const q = env.queue();
+    await q.pause();
+    try {
+      await reindexWorkspace(env.deps(), { workspaceId: ws.id, onlyPending: true });
+      const ids = (await q.getJobs(["paused", "waiting"])).map((j) => j.id).sort();
+      expect(ids).toEqual([`index-entry-${entry.id}`, `index-source-${broken.id}`].sort());
+      expect(ids).not.toContain(`index-source-${ready.id}`);
+    } finally {
+      await q.obliterate({ force: true });
+      await q.resume();
+    }
+  });
+});
+
 describe("fila", () => {
   it("jobId determinístico: a mesma fonte não duplica job; reindex-workspace enfileira tudo", async () => {
     const { db, ws, faq, s, entry } = await setup();
