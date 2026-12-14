@@ -185,7 +185,16 @@ export async function providerRoutes(
   app.delete("/api/providers/:id", async (request, reply) => {
     const params = IdParams.safeParse(request.params);
     if (!params.success) return notFound(reply);
-    const row = await scoped(db, request.ctx.workspaceId).providers.remove(params.data.id);
+    const s = scoped(db, request.ctx.workspaceId);
+    // O FAQ depende do provedor de embeddings: apagar quebraria a indexação e a busca em silêncio.
+    if ((await s.workspace.get())?.embeddingProviderId === params.data.id) {
+      return reply.code(409).send({
+        error: "provider_em_uso",
+        message:
+          "Este provedor é usado nos embeddings do FAQ. Troque o provedor em Configurações > Embeddings antes de apagá-lo.",
+      });
+    }
+    const row = await s.providers.remove(params.data.id);
     return row ? reply.code(204).send() : notFound(reply);
   });
 

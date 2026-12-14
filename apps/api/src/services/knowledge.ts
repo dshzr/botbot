@@ -148,9 +148,21 @@ export function knowledgeService(
       id: string,
       patch: { question?: string; variations?: string[]; answer?: string },
     ) => {
+      const before = await sc.faqEntries.get(id);
+      if (!before) return null;
       const entry = await sc.faqEntries.update(id, patch);
       if (!entry) return null;
-      await enqueueEntry(entry.id);
+      try {
+        await enqueueEntry(entry.id);
+      } catch (err) {
+        // Mesma regra do `createEntry`: sem job o texto novo não seria indexado e ninguém saberia.
+        await sc.faqEntries.update(id, {
+          question: before.question,
+          variations: before.variations,
+          answer: before.answer,
+        });
+        throw err;
+      }
       return entry;
     },
 

@@ -71,7 +71,9 @@ export type PlaygroundBody = {
 
 /** Trecho do FAQ usado no turno (evento `knowledge`). */
 export type KnowledgeHit = {
-  sourceTitle: string;
+  /** `null` em pergunta manual (aí vale `title`, a própria pergunta). */
+  sourceTitle: string | null;
+  title?: string | null;
   page: number | null;
   score: number;
   preview: string;

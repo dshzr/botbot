@@ -136,6 +136,8 @@ export function errorMessage(err: unknown, fallback = "Algo deu errado. Tente de
       return "Esse tipo de provedor não está disponível.";
     case "not_found":
       return "Não encontrado.";
+    case "provider_em_uso":
+      return "Este provedor é usado nos embeddings do FAQ. Troque o provedor em Configurações > Embeddings antes de apagá-lo.";
   }
   if (err.status === 429) return "Muitas tentativas. Espere um minuto e tente de novo.";
   if (err.status >= 500) return "O servidor falhou. Tente de novo em instantes.";

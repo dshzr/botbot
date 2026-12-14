@@ -179,4 +179,28 @@ describe("Entradas", () => {
       failQueue = false;
     }
   });
+
+  it("PATCH com a fila fora do ar → 503 e o texto volta ao anterior", async () => {
+    const created = (
+      await req({
+        method: "POST",
+        url: `/api/faqs/${faqId}/entries`,
+        payload: { question: "Original?", variations: ["v"], answer: "resposta original" },
+      })
+    ).json();
+    failQueue = true;
+    try {
+      const res = await req({
+        method: "PATCH",
+        url: `/api/faqs/${faqId}/entries/${created.id}`,
+        payload: { answer: "nova resposta" },
+      });
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({ error: "fila_indisponivel" });
+    } finally {
+      failQueue = false;
+    }
+    const entry = await scoped(s.db(), o.workspaceId()).faqEntries.get(created.id);
+    expect(entry).toMatchObject({ question: "Original?", answer: "resposta original" });
+  });
 });

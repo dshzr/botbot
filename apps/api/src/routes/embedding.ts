@@ -32,7 +32,7 @@ export async function embeddingRoutes(
     const { sources, entries } = await s.knowledge.indexStatus(ws.embeddingModel);
     const sourceTotal = Object.values(sources).reduce((a, n) => a + (n ?? 0), 0);
     const pronto = (sources.pronto ?? 0) + entries.indexed;
-    const erro = sources.erro ?? 0;
+    const erro = (sources.erro ?? 0) + entries.failed;
     const total = sourceTotal + entries.total;
     return {
       target: ws.embeddingProviderId ?? "ollama-local",
@@ -69,10 +69,13 @@ export async function embeddingRoutes(
       before.embeddingModel !== model || (before.embeddingProviderId ?? null) !== providerId;
     if (changed) {
       await s.workspace.update({ embeddingProviderId: providerId, embeddingModel: model });
+      // Já marca as fontes como pendentes: o status não pode dizer "tudo pronto" antes do job rodar.
+      const queued = await s.knowledgeSources.markReadyAsQueued();
       try {
         await opts.enqueue({ name: "reindex-workspace", data: { workspaceId } });
       } catch {
         // Sem job a troca deixaria pedaços do modelo antigo: desfaz e avisa.
+        await s.knowledgeSources.restoreReady(queued);
         await s.workspace.update({
           embeddingProviderId: before.embeddingProviderId,
           embeddingModel: before.embeddingModel,
@@ -81,5 +84,17 @@ export async function embeddingRoutes(
       }
     }
     return { target: providerId ?? "ollama-local", model, reindexing: changed };
+  });
+
+  /** "Tentar de novo": reindexa só o que falta (fontes com erro/antigas, entradas sem vetor). */
+  app.post("/api/workspace/embedding/retry", async (request, reply) => {
+    if (request.ctx.role !== "owner") return reply.code(403).send({ error: "forbidden" });
+    const { workspaceId } = request.ctx;
+    try {
+      await opts.enqueue({ name: "reindex-workspace", data: { workspaceId, onlyPending: true } });
+    } catch {
+      return reply.code(503).send({ error: "fila_indisponivel" });
+    }
+    return reply.code(202).send({ ok: true });
   });
 }

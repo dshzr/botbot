@@ -10,7 +10,12 @@ import {
 } from "@botbot/agent";
 import { type AttendantConfig, decryptSecret, type MasterKeys } from "@botbot/core";
 import { type aiProviders, type Db, scoped } from "@botbot/db";
-import { type Embedder, prepareKnowledge, workspaceEmbedder } from "@botbot/knowledge";
+import {
+  type Embedder,
+  prepareKnowledge,
+  type TurnKnowledge,
+  workspaceEmbedder,
+} from "@botbot/knowledge";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Env } from "../env.ts";
@@ -27,6 +32,8 @@ const MAX_IMAGE_URL_CHARS = 12 * 1024 * 1024;
 const BODY_LIMIT = 16 * 1024 * 1024;
 const CONTEXT_TOKEN_BUDGET = 24_000;
 const PREVIEW_CHARS = 200;
+/** Tempo máximo da busca no FAQ (embedding da pergunta) antes de seguir sem trechos. */
+const SEARCH_TIMEOUT_MS = 10_000;
 const MAX_RUN_ERROR_CHARS = 500;
 const TURN_FAILED_MESSAGE = "O modelo não respondeu; foi enviada a resposta padrão do atendente.";
 const INTERNAL_ERROR_MESSAGE = "Erro interno ao executar o turno.";
@@ -192,16 +199,27 @@ export async function playgroundRoutes(
     }, pingIntervalMs);
     // FAQ: atendente sem FAQ não monta o embedder nem envia o evento `knowledge`.
     const hasFaq = config.knowledge.faqIds.length > 0;
-    let embedder: Embedder | null = null;
-    if (hasFaq) {
-      try {
-        embedder = await resolveEmbedder(workspaceId);
-      } catch (err) {
-        request.log.warn({ err }, "playground: embedder do FAQ indisponível");
-      }
-    }
-    const knowledge = await prepareKnowledge({ db, workspaceId, embedder }, { config, incoming });
+    let knowledge: TurnKnowledge = { extraContext: [], tools: {}, hits: [], warning: null };
     try {
+      let embedder: Embedder | null = null;
+      if (hasFaq) {
+        try {
+          embedder = await resolveEmbedder(workspaceId);
+        } catch (err) {
+          request.log.warn({ err }, "playground: embedder do FAQ indisponível");
+        }
+      }
+      // A busca para se o cliente sair ("Parar") ou se o serviço de embeddings travar.
+      knowledge = await prepareKnowledge(
+        {
+          db,
+          workspaceId,
+          embedder,
+          log: request.log,
+          signal: AbortSignal.any([disconnect.signal, AbortSignal.timeout(SEARCH_TIMEOUT_MS)]),
+        },
+        { config, incoming },
+      );
       result = await runTurn({
         config,
         attendantName: attendant.name,
@@ -250,6 +268,7 @@ export async function playgroundRoutes(
         send("knowledge", {
           hits: knowledge.hits.map((h) => ({
             sourceTitle: h.sourceTitle,
+            title: h.title,
             page: h.page,
             score: h.score,
             preview: h.text.slice(0, PREVIEW_CHARS),

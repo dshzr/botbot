@@ -114,7 +114,7 @@ function KnowledgeBlock({ knowledge }: { knowledge: TurnKnowledge }) {
             <li key={i} className="rounded-[10px] bg-muted px-3 py-2 text-footnote">
               <p className="flex items-center gap-2 font-medium">
                 <span className="min-w-0 flex-1 truncate">
-                  {hit.sourceTitle}
+                  {hit.sourceTitle ?? (hit.title ? `Pergunta: ${hit.title}` : "Pergunta manual")}
                   {hit.page !== null ? ` · p. ${hit.page}` : ""}
                 </span>
                 <span className="shrink-0 text-muted-foreground tabular-nums">

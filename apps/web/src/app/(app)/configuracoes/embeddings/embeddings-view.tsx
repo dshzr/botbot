@@ -19,7 +19,15 @@ import { kindLabel, type Provider } from "@/lib/providers";
 
 const POLL_MS = 3000;
 
-function Progress({ status }: { status: EmbeddingStatus }) {
+function Progress({
+  status,
+  retrying,
+  onRetry,
+}: {
+  status: EmbeddingStatus;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
   const done = status.total === 0 ? 100 : Math.round((status.pronto / status.total) * 100);
   return (
     <section aria-label="Reindexação" className="space-y-2">
@@ -55,9 +63,14 @@ function Progress({ status }: { status: EmbeddingStatus }) {
             : status.pendente > 0
               ? "Reindexando…"
               : status.erro > 0
-                ? "Terminou, mas algumas fontes deram erro. Veja o motivo em cada FAQ."
+                ? "Terminou, mas alguns itens deram erro. Veja o motivo em cada FAQ."
                 : "Tudo pronto."}
         </p>
+        {status.erro > 0 ? (
+          <Button type="button" variant="outline" disabled={retrying} onClick={onRetry}>
+            {retrying ? "Enviando…" : "Tentar de novo"}
+          </Button>
+        ) : null}
       </div>
     </section>
   );
@@ -76,34 +89,56 @@ export function EmbeddingsView({
   const [status, setStatus] = useState(initial.status);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  // Depois de salvar com reindexação ou de "Tentar de novo", acompanha mesmo que a primeira
+  // leitura ainda não mostre pendente (o job pode demorar a começar).
+  const [watching, setWatching] = useState(false);
   const pending = status.pendente > 0;
 
-  // Enquanto houver pendente, consulta de novo; para quando zera e ao sair da página.
+  // Enquanto houver pendente (erro não conta), consulta de novo; para quando zera e ao sair da página.
   useEffect(() => {
-    if (!pending) return;
+    if (!pending && !watching) return;
     let alive = true;
     const timer = setInterval(() => {
       apiFetch<EmbeddingSettings>("/api/workspace/embedding")
-        .then((s) => alive && setStatus(s.status))
+        .then((s) => {
+          if (!alive) return;
+          setStatus(s.status);
+          if (s.status.pendente === 0) setWatching(false);
+        })
         .catch(() => {});
     }, POLL_MS);
     return () => {
       alive = false;
       clearInterval(timer);
     };
-  }, [pending]);
+  }, [pending, watching]);
+
+  async function retry() {
+    setRetrying(true);
+    try {
+      await apiFetch("/api/workspace/embedding/retry", { method: "POST" });
+      setStatus((await apiFetch<EmbeddingSettings>("/api/workspace/embedding")).status);
+      setWatching(true);
+    } catch (err) {
+      toast.error(embeddingErrorMessage(err));
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
     setError(null);
     try {
-      await apiFetch("/api/workspace/embedding", {
+      const saved = await apiFetch<{ reindexing?: boolean }>("/api/workspace/embedding", {
         method: "PUT",
         body: { providerId: target === OLLAMA_TARGET ? null : target, model: model.trim() },
       });
       const fresh = await apiFetch<EmbeddingSettings>("/api/workspace/embedding");
       setStatus(fresh.status);
+      if (saved?.reindexing) setWatching(true);
       toast.success("Embeddings salvos.");
     } catch (err) {
       setError(embeddingErrorMessage(err));
@@ -165,7 +200,7 @@ export function EmbeddingsView({
             Ao salvar, o Botbot testa o modelo antes de trocar.
           </p>
         </form>
-        <Progress status={status} />
+        <Progress status={status} retrying={retrying} onRetry={() => void retry()} />
       </div>
     </>
   );
