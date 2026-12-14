@@ -2,9 +2,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { aiProviders, eq, scoped, sql } from "@botbot/db";
 import { makeWorkspace } from "@botbot/db/testing";
-import type { FastifyInstance, InjectOptions } from "fastify";
+import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cookieHeader, login, owner, useTestServer } from "./helpers.ts";
+import { useOwner, useTestServer } from "./helpers.ts";
 
 const SECRET = "sk-live-abcdef";
 const SECRET2 = "sk-live-zyxwvu";
@@ -28,27 +28,6 @@ const okModels = (ids: string[]) => (_req: IncomingMessage, res: ServerResponse)
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ data: ids.map((id) => ({ id })) }));
 };
-
-/** Dono criado e logado; devolve um `inject` já com o cookie. */
-function useOwner(s: ReturnType<typeof useTestServer>, headers: Record<string, string> = {}) {
-  let cookie = "";
-  let workspaceId = "";
-  beforeAll(async () => {
-    const setup = await s.app().inject({
-      method: "POST",
-      url: "/api/setup",
-      headers,
-      payload: owner,
-    });
-    workspaceId = setup.json().workspace.id;
-    cookie = cookieHeader((await login(s.app())).headers["set-cookie"]);
-  });
-  return {
-    workspaceId: () => workspaceId,
-    req: (app: FastifyInstance, opts: InjectOptions) =>
-      app.inject({ ...opts, headers: { ...opts.headers, cookie } }),
-  };
-}
 
 const s = useTestServer();
 const o = useOwner(s);

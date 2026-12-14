@@ -1,5 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
-import type { Db } from "./client.ts";
+import type { DbExecutor } from "./client.ts";
 import { aiModelsCache, aiProviders } from "./schema/ai.ts";
 import { attendants, attendantVersions } from "./schema/attendants.ts";
 import { agentRuns } from "./schema/runs.ts";
@@ -25,7 +25,7 @@ function sanitize<T extends object>(patch: T): T {
  * Único caminho de acesso às tabelas de domínio: toda consulta leva `workspace_id`.
  * Registro de outro workspace é tratado como inexistente (`null`).
  */
-export function scoped(db: Db, workspaceId: string) {
+export function scoped(db: DbExecutor, workspaceId: string) {
   const ownsAttendant = async (id: string) => {
     const [row] = await db
       .select({ id: attendants.id })
@@ -71,6 +71,18 @@ export function scoped(db: Db, workspaceId: string) {
           .select()
           .from(attendants)
           .where(and(eq(attendants.id, id), eq(attendants.workspaceId, workspaceId)));
+        return row ?? null;
+      },
+      /**
+       * Como `get`, mas trava a linha (`FOR UPDATE`) até o fim da transação: usar dentro de
+       * `db.transaction` para serializar quem cria versões do mesmo atendente.
+       */
+      getForUpdate: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(attendants)
+          .where(and(eq(attendants.id, id), eq(attendants.workspaceId, workspaceId)))
+          .for("update");
         return row ?? null;
       },
       insert: async (input: NewAttendant) => {

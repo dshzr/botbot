@@ -11,8 +11,10 @@ import { createAuth } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { createLogger } from "./logger.ts";
 import { sessionPlugin } from "./plugins/session.ts";
+import { attendantRoutes } from "./routes/attendants.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { meRoutes } from "./routes/me.ts";
+import { playgroundRoutes } from "./routes/playground.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { setupRoutes } from "./routes/setup.ts";
 
@@ -62,6 +64,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.register(setupRoutes, { db, auth, env });
   app.register(meRoutes);
   app.register(providerRoutes, { db, keys: deps.keys, env });
+  app.register(attendantRoutes, { db });
+  app.register(playgroundRoutes, { db, keys: deps.keys, env });
 
   return app;
 }

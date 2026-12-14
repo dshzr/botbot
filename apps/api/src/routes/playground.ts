@@ -1,0 +1,195 @@
+import {
+  type ChatMessage,
+  createProvider,
+  type ModelProvider,
+  ProviderConfigError,
+  redactSecret,
+  runTurn,
+  sanitizeError,
+  type TurnResult,
+} from "@botbot/agent";
+import { type AttendantConfig, decryptSecret, type MasterKeys } from "@botbot/core";
+import { type aiProviders, type Db, scoped } from "@botbot/db";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { z } from "zod";
+import type { Env } from "../env.ts";
+import { attendantService } from "../services/attendants.ts";
+import { IdParams, invalidBody, issuesOf, notFound, UUID } from "./common.ts";
+
+type ProviderRow = typeof aiProviders.$inferSelect;
+
+export const MAX_PLAYGROUND_MESSAGES = 50;
+export const MAX_MESSAGE_CHARS = 20_000;
+const MAX_IMAGES_PER_MESSAGE = 4;
+/** Imagens chegam como `data:` URL; o corpo inteiro é limitado por `BODY_LIMIT`. */
+const MAX_IMAGE_URL_CHARS = 12 * 1024 * 1024;
+const BODY_LIMIT = 16 * 1024 * 1024;
+const CONTEXT_TOKEN_BUDGET = 24_000;
+const MAX_RUN_ERROR_CHARS = 500;
+const TURN_FAILED_MESSAGE = "O modelo não respondeu; foi enviada a resposta padrão do atendente.";
+const INTERNAL_ERROR_MESSAGE = "Erro interno ao executar o turno.";
+
+const Message = z.object({
+  role: z.enum(["contact", "attendant", "human"]),
+  text: z.string().max(MAX_MESSAGE_CHARS),
+  at: z.iso.datetime({ offset: true }).transform((s) => new Date(s)),
+  images: z
+    .array(
+      z.object({
+        url: z.string().max(MAX_IMAGE_URL_CHARS),
+        mediaType: z.string().max(100),
+      }),
+    )
+    .max(MAX_IMAGES_PER_MESSAGE)
+    .optional(),
+});
+
+const PlaygroundBody = z.object({
+  messages: z.array(Message).min(1).max(MAX_PLAYGROUND_MESSAGES),
+  override: z
+    .object({ providerId: z.string().regex(UUID), model: z.string().trim().min(1).max(200) })
+    .optional(),
+});
+
+/**
+ * Mensagens do contato depois da última resposta (do atendente ou de uma pessoa) são o bloco
+ * novo; o resto é histórico.
+ */
+export function splitMessages(messages: ChatMessage[]): {
+  history: ChatMessage[];
+  incoming: ChatMessage[];
+} {
+  let i = messages.length;
+  while (i > 0 && messages[i - 1]?.role === "contact") i--;
+  return { history: messages.slice(0, i), incoming: messages.slice(i) };
+}
+
+type Built = { row: ProviderRow; provider: ModelProvider; secret: string | null };
+
+const notReady = (reply: FastifyReply) => reply.code(409).send({ error: "attendant_not_ready" });
+
+export async function playgroundRoutes(
+  app: FastifyInstance,
+  opts: { db: Db; keys: MasterKeys; env: Env },
+) {
+  const { db, keys, env } = opts;
+
+  /** Provedor do workspace com o segredo só em memória; ausente ou não permitido → null. */
+  async function buildProvider(workspaceId: string, providerId: string): Promise<Built | null> {
+    if (!UUID.test(providerId)) return null;
+    const row = await scoped(db, workspaceId).providers.get(providerId);
+    if (!row) return null;
+    const secret = row.secretEnc ? decryptSecret(row.secretEnc, keys) : null;
+    try {
+      const provider = createProvider(
+        { id: row.id, kind: row.kind, baseUrl: row.baseUrl, secret },
+        { nodeEnv: env.NODE_ENV },
+      );
+      return { row, provider, secret };
+    } catch (err) {
+      if (err instanceof ProviderConfigError) return null;
+      throw err;
+    }
+  }
+
+  app.post("/api/attendants/:id/playground", { bodyLimit: BODY_LIMIT }, async (request, reply) => {
+    const params = IdParams.safeParse(request.params);
+    if (!params.success) return notFound(reply);
+    const { workspaceId } = request.ctx;
+    const detail = await attendantService(db, workspaceId).get(params.data.id);
+    if (!detail) return notFound(reply);
+
+    const body = PlaygroundBody.safeParse(request.body);
+    if (!body.success) return invalidBody(reply, issuesOf(body.error));
+    const { history, incoming } = splitMessages(body.data.messages);
+    if (incoming.length === 0) {
+      return invalidBody(reply, [
+        { path: "messages", message: "a última mensagem precisa ser do contato" },
+      ]);
+    }
+
+    const { attendant, version } = detail;
+    const override = body.data.override;
+    const providerId = override?.providerId ?? detail.config.model.providerId;
+    const modelId = override?.model ?? detail.config.model.model;
+    if (!providerId || !modelId) return notReady(reply);
+    const principal = await buildProvider(workspaceId, providerId);
+    if (!principal) return notReady(reply);
+    const fallbackCfg = detail.config.model.fallback;
+    const fallback = fallbackCfg ? await buildProvider(workspaceId, fallbackCfg.providerId) : null;
+    const secrets = [principal.secret, fallback?.secret ?? null];
+    const redact = (text: string) =>
+      secrets.reduce<string>((t, s) => redactSecret(t, s), text).slice(0, MAX_RUN_ERROR_CHARS);
+
+    const config: AttendantConfig = {
+      ...detail.config,
+      model: { ...detail.config.model, providerId, model: modelId },
+    };
+
+    // A partir daqui a resposta é um stream SSE (o Fastify não envia mais nada).
+    reply.hijack();
+    const headers: Record<string, string | number | string[]> = {};
+    for (const [k, v] of Object.entries(reply.getHeaders())) if (v !== undefined) headers[k] = v;
+    reply.raw.writeHead(200, {
+      ...headers,
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    });
+    const send = (event: string, data: unknown) => {
+      if (reply.raw.writableEnded || reply.raw.destroyed) return;
+      reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    const started = performance.now();
+    let result: TurnResult | null = null;
+    let failure: string | null = null;
+    try {
+      result = await runTurn({
+        config,
+        attendantName: attendant.name,
+        provider: principal.provider,
+        fallbackProvider: fallback?.provider ?? null,
+        history,
+        incoming,
+        extraContext: [],
+        tools: {},
+        contextTokenBudget: CONTEXT_TOKEN_BUDGET,
+      });
+    } catch (err) {
+      failure = redact(sanitizeError(err));
+      request.log.error({ err }, "playground turn failed");
+    }
+    const durationMs = Math.round(performance.now() - started);
+
+    try {
+      await scoped(db, workspaceId).runs.insert({
+        attendantId: attendant.id,
+        attendantVersionId: version.id,
+        conversationId: null,
+        providerKind: (result?.usedFallback && fallback ? fallback.row : principal.row).kind,
+        model: result?.model ?? modelId,
+        inputTokens: result?.usage.inputTokens ?? 0,
+        outputTokens: result?.usage.outputTokens ?? 0,
+        costUsd: null,
+        durationMs,
+        status: result?.status ?? "error",
+        error: result?.error != null ? redact(result.error) : failure,
+      });
+    } catch (err) {
+      request.log.error({ err }, "failed to record playground run");
+    }
+
+    if (result) {
+      for (const step of result.steps) send("step", step);
+      if (result.status === "error") send("error", { message: TURN_FAILED_MESSAGE });
+      send("reply", { text: result.replyText, handoff: result.handoff, close: result.close });
+      send("usage", { ...result.usage, model: result.model, usedFallback: result.usedFallback });
+    } else {
+      send("error", { message: INTERNAL_ERROR_MESSAGE });
+    }
+    send("done", {});
+    reply.raw.end();
+  });
+}

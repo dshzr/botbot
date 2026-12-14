@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Writable } from "node:stream";
 import { loadMasterKeys } from "@botbot/core";
 import { useTestDb } from "@botbot/db/testing";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, InjectOptions } from "fastify";
 import { afterAll, beforeAll } from "vitest";
 import type { Env } from "../src/env.ts";
 import { buildServer } from "../src/server.ts";
@@ -80,4 +80,31 @@ export async function login(app: FastifyInstance, email = owner.email, password 
     headers: { origin: WEB_URL },
     payload: { email, password },
   });
+}
+
+/** Dono criado e logado; devolve um `inject` já com o cookie. */
+export function useOwner(
+  s: ReturnType<typeof useTestServer>,
+  headers: Record<string, string> = {},
+) {
+  let cookie = "";
+  let workspaceId = "";
+  let userId = "";
+  beforeAll(async () => {
+    const setup = await s.app().inject({
+      method: "POST",
+      url: "/api/setup",
+      headers,
+      payload: owner,
+    });
+    workspaceId = setup.json().workspace.id;
+    userId = setup.json().user.id;
+    cookie = cookieHeader((await login(s.app())).headers["set-cookie"]);
+  });
+  return {
+    workspaceId: () => workspaceId,
+    userId: () => userId,
+    req: (app: FastifyInstance, opts: InjectOptions) =>
+      app.inject({ ...opts, headers: { ...opts.headers, cookie } }),
+  };
 }

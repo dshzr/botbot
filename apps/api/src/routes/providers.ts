@@ -12,6 +12,7 @@ import { type aiProviders, type Db, PROVIDER_KINDS, scoped } from "@botbot/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Env } from "../env.ts";
+import { IdParams, notFound } from "./common.ts";
 
 type ProviderRow = typeof aiProviders.$inferSelect;
 
@@ -48,8 +49,6 @@ const PatchBody = z.object({
   secret: Secret.nullable().optional(),
 });
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const IdParams = z.object({ id: z.string().regex(UUID) });
 const ModelsQuery = z.object({ refresh: z.string().optional() });
 
 /** Formato público: nunca `secretEnc` nem o segredo, só os 4 últimos caracteres. */
@@ -70,8 +69,6 @@ function toPublic(row: ProviderRow) {
 const invalid = (reply: FastifyReply, fields: string[]) =>
   reply.code(400).send({ error: "invalid_body", fields });
 const fieldsOf = (err: z.ZodError) => err.issues.map((i) => i.path.join("."));
-
-const notFound = (reply: FastifyReply) => reply.code(404).send({ error: "not_found" });
 
 /**
  * Link-local e metadados de nuvem → false (o resto, inclusive rede privada e loopback, passa).
