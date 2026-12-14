@@ -1,11 +1,13 @@
 "use client";
 
 import { Power } from "lucide-react";
+import { useEffect, useState } from "react";
 import { AttendantAvatar } from "@/components/attendant-avatar";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Segmented } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
+import { isHttpUrl } from "./draft";
 import {
   FormField,
   fieldId,
@@ -28,9 +30,28 @@ const LANGUAGES = [
   { value: "es", label: "Espanhol" },
 ];
 
+const PREVIEW_DEBOUNCE_MS = 400;
+
+const previewOf = (raw: string) => (isHttpUrl(raw.trim()) ? raw.trim() : null);
+
+/**
+ * Prévia da foto: só com um endereço http(s) válido e depois de uma pausa na digitação.
+ * Sem isso, cada tecla viraria um <img src> (ex.: "h" → GET /atendentes/h com o cookie, ou
+ * pedidos a hosts quaisquer no meio da digitação).
+ */
+function useAvatarPreview(raw: string): string | null {
+  const [preview, setPreview] = useState(() => previewOf(raw));
+  useEffect(() => {
+    const timer = setTimeout(() => setPreview(previewOf(raw)), PREVIEW_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [raw]);
+  return preview;
+}
+
 /** Prompt: identidade (nome, foto, status), instruções, tom, idioma e mensagens fixas. */
 export function PromptSection({ draft, update, errors }: SectionProps) {
   const { prompt } = draft.config;
+  const avatarPreview = useAvatarPreview(draft.avatarUrl);
   const languages = LANGUAGES.some((l) => l.value === prompt.language)
     ? LANGUAGES
     : [...LANGUAGES, { value: prompt.language, label: prompt.language }];
@@ -63,11 +84,7 @@ export function PromptSection({ draft, update, errors }: SectionProps) {
             error={errors.avatarUrl}
           >
             <div className="flex items-center gap-3">
-              <AttendantAvatar
-                name={draft.name}
-                avatarUrl={errors.avatarUrl ? null : draft.avatarUrl.trim() || null}
-                className="size-10"
-              />
+              <AttendantAvatar name={draft.name} avatarUrl={avatarPreview} className="size-10" />
               <Input
                 id={fieldId("avatarUrl")}
                 type="url"

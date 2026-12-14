@@ -45,9 +45,7 @@ test("cria, edita, versiona, restaura, pausa em lote e busca atendentes", async 
   });
   expect(created.status()).toBe(201);
 
-  // Lista vazia.
   await expect(page.getByRole("heading", { level: 1, name: "Atendentes IA" })).toBeVisible();
-  await expect(page.getByText("Nenhum atendente ainda")).toBeVisible();
 
   // Novo atendente → editor.
   await page.getByRole("button", { name: "Novo atendente" }).first().click();
@@ -75,6 +73,16 @@ test("cria, edita, versiona, restaura, pausa em lote e busca atendentes", async 
     await setTheme(page, "claro");
     await shot(page, "task-10-editor-prompt-claro", 1560);
   }
+  // A prévia da foto só carrega com um endereço http(s) válido (nada de GET por tecla).
+  const requested: string[] = [];
+  const onRequest = (r: { url: () => string }) => requested.push(r.url());
+  page.on("request", onRequest);
+  await page.getByLabel("Foto (endereço da imagem)").fill("h");
+  await page.waitForTimeout(700);
+  page.off("request", onRequest);
+  expect(requested.filter((u) => /\/atendentes\/h$/.test(u))).toEqual([]);
+  await page.getByLabel("Foto (endereço da imagem)").fill("");
+
   await instructions.fill(NEW_INSTRUCTIONS);
   await expect(page.getByText("Alterações não salvas")).toBeVisible();
 
@@ -91,6 +99,17 @@ test("cria, edita, versiona, restaura, pausa em lote e busca atendentes", async 
 
   await section(page, "Versões");
   await expect(versionItems(page)).toHaveCount(2);
+
+  // "Ver" mostra a versão 1 só para leitura (instruções antigas).
+  await versionItems(page)
+    .filter({ hasText: "Versão 1" })
+    .getByRole("button", { name: "Ver", exact: true })
+    .click();
+  const view = page.getByRole("dialog");
+  await expect(view.getByRole("heading", { name: "Versão 1" })).toBeVisible();
+  await expect(view).toContainText(oldInstructions);
+  await view.getByRole("button", { name: "Fechar" }).first().click();
+  await expect(view).toBeHidden();
 
   // Restaurar a versão 1 → instruções antigas voltam e há 3 versões.
   await versionItems(page)

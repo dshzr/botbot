@@ -5,6 +5,8 @@ import {
   draftFromDetail,
   errorsFromIssues,
   isDirty,
+  isHttpUrl,
+  rebaseDraft,
   sectionOfPath,
   toPayload,
   validateDraft,
@@ -94,5 +96,33 @@ describe("draft do editor", () => {
     expect(sectionOfPath("model.fallback.model")).toBe("modelo");
     expect(sectionOfPath("safety.handoff.keywords")).toBe("seguranca");
     expect(sectionOfPath("tools.builtin.handoff")).toBe("ferramentas");
+  });
+
+  it("isHttpUrl aceita só http(s) completo", () => {
+    expect(isHttpUrl("https://exemplo.com/foto.png")).toBe(true);
+    expect(isHttpUrl("http://exemplo.com")).toBe(true);
+    expect(isHttpUrl("h")).toBe(false);
+    expect(isHttpUrl("https:")).toBe(false);
+    expect(isHttpUrl("exemplo.com/foto.png")).toBe(false);
+    expect(isHttpUrl("javascript:alert(1)")).toBe(false);
+    expect(isHttpUrl("ftp://exemplo.com/a.png")).toBe(false);
+  });
+
+  it("salvar enquanto digita: edições feitas depois do envio sobrevivem à resposta", () => {
+    const sent = draftFromDetail(detail());
+    sent.config.prompt.instructions = "Enviada";
+    const response = { ...detail(), version: { id: "v2", number: 2 } };
+    response.config.prompt.instructions = "Enviada";
+    const saved = draftFromDetail(response);
+
+    // Nada mudou desde o envio: o rascunho vira a versão salva.
+    expect(rebaseDraft(sent, structuredClone(sent), saved)).toEqual(saved);
+
+    // Digitou depois do envio: o rascunho novo fica e continua sujo em relação à versão salva.
+    const current = structuredClone(sent);
+    current.config.prompt.instructions = "Enviada e mais um pouco";
+    const next = rebaseDraft(sent, current, saved);
+    expect(next.config.prompt.instructions).toBe("Enviada e mais um pouco");
+    expect(isDirty(next, saved)).toBe(true);
   });
 });

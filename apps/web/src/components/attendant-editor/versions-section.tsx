@@ -1,6 +1,6 @@
 "use client";
 
-import { History, RotateCcw } from "lucide-react";
+import { Eye, History, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
@@ -18,6 +18,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch, errorMessage } from "@/lib/api";
 import { type AttendantDetail, type AttendantVersion, formatDateTime } from "@/lib/attendants";
+import type { Provider } from "@/lib/providers";
 import type { Owner } from "./access-section";
 import { SectionHeader } from "./shared";
 
@@ -26,18 +27,21 @@ export function VersionsSection({
   attendantId,
   currentVersion,
   owner,
+  providers,
   dirty,
   onRestored,
 }: {
   attendantId: string;
   currentVersion: { id: string; number: number };
   owner: Owner;
+  providers: Provider[];
   dirty: boolean;
   onRestored: (detail: AttendantDetail) => void;
 }) {
   const [versions, setVersions] = useState<AttendantVersion[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [restoring, setRestoring] = useState<AttendantVersion | null>(null);
+  const [viewing, setViewing] = useState<AttendantVersion | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Recarrega quando a versão atual muda (salvar ou restaurar).
@@ -75,6 +79,8 @@ export function VersionsSection({
   }
 
   const author = (id: string) => (id === owner.id ? "você" : "outra pessoa");
+  const providerName = (id: string | null) =>
+    id ? (providers.find((p) => p.id === id)?.name ?? "Provedor removido") : null;
 
   return (
     <>
@@ -116,17 +122,78 @@ export function VersionsSection({
                     {formatDateTime(v.createdAt)} · por {author(v.createdBy)}
                   </p>
                 </div>
-                {current ? null : (
-                  <Button variant="secondary" size="sm" onClick={() => setRestoring(v)}>
-                    <RotateCcw data-icon="inline-start" />
-                    Restaurar
+                <div className="flex shrink-0 gap-1">
+                  <Button variant="ghost" size="sm" onClick={() => setViewing(v)}>
+                    <Eye data-icon="inline-start" />
+                    Ver
                   </Button>
-                )}
+                  {current ? null : (
+                    <Button variant="secondary" size="sm" onClick={() => setRestoring(v)}>
+                      <RotateCcw data-icon="inline-start" />
+                      Restaurar
+                    </Button>
+                  )}
+                </div>
               </li>
             );
           })}
         </ul>
       )}
+
+      <Dialog open={viewing !== null} onOpenChange={(open) => !open && setViewing(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Versão {viewing?.number}</DialogTitle>
+            <DialogDescription>
+              {viewing
+                ? `${formatDateTime(viewing.createdAt)} · por ${author(viewing.createdBy)}`
+                : null}
+            </DialogDescription>
+          </DialogHeader>
+          {viewing ? (
+            <dl className="space-y-4 text-body">
+              <div className="space-y-1">
+                <dt className="section-label px-0">Modelo</dt>
+                <dd>
+                  {viewing.config.model.providerId ? (
+                    <>
+                      {providerName(viewing.config.model.providerId)}
+                      {" · "}
+                      <span className="font-mono text-sm">
+                        {viewing.config.model.model ?? "sem modelo"}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">Nenhum escolhido</span>
+                  )}
+                </dd>
+              </div>
+              <div className="space-y-1">
+                <dt className="section-label px-0">Instruções</dt>
+                <dd className="max-h-72 overflow-y-auto rounded-xl bg-input px-3 py-2.5 whitespace-pre-wrap">
+                  {viewing.config.prompt.instructions || (
+                    <span className="text-muted-foreground">Vazias</span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+          ) : null}
+          <DialogFooter>
+            <DialogClose render={<Button variant="secondary" />}>Fechar</DialogClose>
+            {viewing && viewing.id !== currentVersion.id ? (
+              <Button
+                onClick={() => {
+                  setRestoring(viewing);
+                  setViewing(null);
+                }}
+              >
+                <RotateCcw data-icon="inline-start" />
+                Restaurar
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={restoring !== null} onOpenChange={(open) => !open && setRestoring(null)}>
         <DialogContent>

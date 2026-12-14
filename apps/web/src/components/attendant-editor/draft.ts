@@ -94,6 +94,15 @@ export function toPayload(draft: Draft): Payload {
   };
 }
 
+/**
+ * Resposta de um "Salvar" que chegou enquanto a pessoa continuava digitando: se o rascunho
+ * mudou desde o envio, ele é mantido (e segue sujo em relação à versão salva); senão, vira a
+ * versão salva.
+ */
+export function rebaseDraft(sent: Draft, current: Draft, saved: Draft): Draft {
+  return isDirty(current, sent) ? current : saved;
+}
+
 export function isDirty(draft: Draft, saved: Draft): boolean {
   return JSON.stringify(toPayload(draft)) !== JSON.stringify(toPayload(saved));
 }
@@ -147,10 +156,11 @@ export function errorsFromIssues(
 const NAME_MAX = 100;
 const AVATAR_MAX = 2000;
 
-function isHttpUrl(raw: string): boolean {
+/** Endereço http(s) completo (com host). Usado na validação e para liberar a prévia da foto. */
+export function isHttpUrl(raw: string): boolean {
   if (!URL.canParse(raw)) return false;
-  const { protocol } = new URL(raw);
-  return protocol === "http:" || protocol === "https:";
+  const { protocol, hostname } = new URL(raw);
+  return (protocol === "http:" || protocol === "https:") && hostname !== "";
 }
 
 /** Mesmas regras do PUT, antes de enviar. Vazio = pode salvar. */

@@ -26,6 +26,7 @@ import {
   errorsFromIssues,
   type FieldErrors,
   isDirty,
+  rebaseDraft,
   SECTIONS,
   type SectionId,
   sectionOfPath,
@@ -123,16 +124,22 @@ export function AttendantEditor({
     toast.error("Confira os campos destacados.");
   }
 
-  function apply(detail: AttendantDetail) {
+  /**
+   * Aplica a versão que a API devolveu. `sent` = rascunho enviado no "Salvar": o que foi
+   * digitado depois do envio não se perde (o rascunho fica e continua com alterações).
+   * Sem `sent` (restaurar), o rascunho vira a versão devolvida.
+   */
+  function apply(detail: AttendantDetail, sent?: Draft) {
     const next = draftFromDetail(detail);
     setSaved(next);
-    setDraft(next);
+    setDraft((current) => (sent ? rebaseDraft(sent, current, next) : next));
     setVersion(detail.version);
     setErrors({});
   }
 
   async function save() {
-    const invalid = validateDraft(draft);
+    const sent = draft;
+    const invalid = validateDraft(sent);
     if (Object.keys(invalid).length > 0) {
       showErrors(invalid);
       return;
@@ -141,9 +148,9 @@ export function AttendantEditor({
     try {
       const detail = await apiFetch<AttendantDetail>(`/api/attendants/${initial.id}`, {
         method: "PUT",
-        body: toPayload(draft),
+        body: toPayload(sent),
       });
-      apply(detail);
+      apply(detail, sent);
       toast.success(`Versão ${detail.version.number} salva`);
     } catch (err) {
       const issues =
@@ -251,8 +258,9 @@ export function AttendantEditor({
               attendantId={initial.id}
               currentVersion={version}
               owner={owner}
+              providers={providers}
               dirty={dirty}
-              onRestored={apply}
+              onRestored={(detail) => apply(detail)}
             />
           ) : null}
         </div>

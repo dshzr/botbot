@@ -175,7 +175,7 @@ export function ChoiceList<T extends string>({
             onClick={() => onValueChange(o.value)}
             className={cn(
               "flex items-start gap-3 rounded-(--radius-row) p-4 text-left transition-all outline-none focus-visible:ring-4 focus-visible:ring-ring/30",
-              active ? "bg-card ring-2 ring-primary" : "bg-muted/60 hover:bg-muted",
+              active ? "bg-card ring-2 ring-primary" : "bg-card/70 hover:bg-card",
             )}
           >
             <span
