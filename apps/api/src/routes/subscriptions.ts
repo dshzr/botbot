@@ -2,8 +2,10 @@ import { type Db, scoped } from "@botbot/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import {
+  effectiveStatus,
   LoginStartError,
   PROVIDER_KIND_OF,
+  PUBLIC_STATUS_OF,
   SUBSCRIPTION_PARAMS,
   type SubscriptionManager,
   type SubscriptionParam,
@@ -128,6 +130,40 @@ export async function subscriptionRoutes(
     const { kind, loginId } = params.data;
     const login = subscriptions.get(request.ctx.workspaceId, kind, loginId);
     return login ?? notFound(reply);
+  });
+
+  /**
+   * Status da assinatura no workspace, com ou sem provedor no banco (antes do aviso de risco ou
+   * depois de desconectar). Mesma regra do `GET /api/providers`, com o cache de 60 s.
+   */
+  app.get("/api/subscriptions/:kind", async (request, reply) => {
+    const params = KindParams.safeParse(request.params);
+    if (!params.success) return notFound(reply);
+    const { kind } = params.data;
+    const { workspaceId } = request.ctx;
+    const [row, sub] = await Promise.all([
+      providerOf(workspaceId, kind),
+      subscriptions.status(workspaceId, kind),
+    ]);
+    const status = PUBLIC_STATUS_OF[effectiveStatus(sub, row?.status ?? null)];
+    return {
+      kind,
+      providerId: row?.id ?? null,
+      status,
+      account: kind === "chatgpt" ? null : sub.account,
+      cliVersion: sub.cliVersion,
+      riskAcknowledgedAt: row?.riskAcknowledgedAt ?? null,
+      lastError: row?.lastError ?? null,
+    };
+  });
+
+  /** Cancela o login em andamento (processo morto, pasta temporária apagada); credenciais intactas. */
+  app.delete("/api/subscriptions/:kind/login/:loginId", async (request, reply) => {
+    const params = LoginParams.safeParse(request.params);
+    if (!params.success) return notFound(reply);
+    const { kind, loginId } = params.data;
+    const cancelled = await subscriptions.cancel(request.ctx.workspaceId, kind, loginId);
+    return cancelled ? reply.code(204).send() : notFound(reply);
   });
 
   app.delete("/api/subscriptions/:kind", async (request, reply) => {

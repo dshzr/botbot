@@ -65,6 +65,26 @@ export type SubscriptionStatus = {
   cliVersion: string | null;
 };
 
+/** Status público da assinatura (`GET /api/subscriptions/:kind`). */
+export type PublicSubscriptionStatus = "not_connected" | "connected" | "error";
+
+/**
+ * Regra única de status (lista de provedores e `GET /api/subscriptions/:kind`): vem do CLI
+ * (`auth status`, em cache); logada, mas com o último uso marcado como erro no banco (R5) → `erro`.
+ */
+export function effectiveStatus(
+  sub: SubscriptionStatus,
+  rowStatus: string | null,
+): SubscriptionStatus["status"] {
+  return sub.status === "ok" && rowStatus === "error" ? "erro" : sub.status;
+}
+
+export const PUBLIC_STATUS_OF: Record<SubscriptionStatus["status"], PublicSubscriptionStatus> = {
+  ok: "connected",
+  nao_conectado: "not_connected",
+  erro: "error",
+};
+
 /** Mensagens fixas: nada da saída do CLI chega ao cliente ou ao log. */
 export const LOGIN_MESSAGES = {
   failed: "O login não foi concluído. Tente de novo.",
@@ -430,6 +450,21 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
       return value;
     },
     invalidate,
+    /**
+     * Cancela o login em andamento: mata o processo e apaga o `HOME` temporário. Não toca nas
+     * credenciais salvas. Desconhecido, já terminado, de outro tipo ou de outro workspace → false.
+     */
+    cancel(workspaceId: string, kind: SubscriptionParam, loginId: string): Promise<boolean> {
+      const key = keyOf(workspaceId, kind);
+      return enqueue(key, async () => {
+        const entry = find(workspaceId, kind, loginId);
+        if (entry?.state !== "aguardando") return false;
+        finish(entry, "expirado", LOGIN_MESSAGES.cancelled);
+        logins.delete(key);
+        await rm(entry.home, { recursive: true, force: true }).catch(() => {});
+        return true;
+      });
+    },
     /** Logout oficial, encerra o login em andamento e apaga a pasta de credenciais do tipo. */
     logout(workspaceId: string, kind: SubscriptionParam): Promise<void> {
       // Na mesma fila do start(): um login que estava nascendo é encerrado aqui, não depois.

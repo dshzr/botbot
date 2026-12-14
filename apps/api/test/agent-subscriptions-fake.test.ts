@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { loadEnv } from "../src/env.ts";
 import { testEnv, useOwner, useTestServer } from "./helpers.ts";
@@ -25,6 +27,12 @@ describe("AGENT_SUBSCRIPTIONS_FAKE", () => {
         expect.objectContaining({ id: "eco", label: "Agente (teste)" }),
       ]);
     }
+  });
+
+  it("o servidor de teste usa uma pasta de dados temporária própria", () => {
+    expect(s.dataDir.startsWith(tmpdir())).toBe(true);
+    expect(s.dataDir).not.toBe("/tmp/botbot-test-unused-data");
+    expect(existsSync(s.dataDir)).toBe(true);
   });
 
   it("só é aceito com NODE_ENV=test", () => {

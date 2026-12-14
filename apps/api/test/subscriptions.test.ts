@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -499,25 +500,29 @@ describe("assinaturas: aviso de risco e login", () => {
     expect(states.sort()).toEqual([200, 404]);
   });
 
-  it("dois start() simultâneos não deixam processo órfão depois do DELETE e do shutdown", async () => {
+  it("dois start() simultâneos num gerenciador próprio: nenhum órfão depois do logout e do shutdown", async () => {
+    // Gerenciador só deste teste: o `shutdown()` não afeta o do servidor.
+    const own = createSubscriptionManager({
+      dataDir: join(root, "own-data"),
+      claudeBin,
+      codexBin,
+      clock: new FakeClock(),
+      tmpRoot: root,
+    });
+    const ws = randomUUID();
     const pidsFile = join(fakeDir, "claude-login.pids");
     const pids = () =>
       existsSync(pidsFile)
         ? readFileSync(pidsFile, "utf8").split("\n").filter(Boolean).map(Number)
         : [];
     // Os dois entram antes de qualquer um registrar o login (a janela do `await mkdtemp`).
-    const results = await Promise.allSettled([
-      manager.start(o.workspaceId(), "claude"),
-      manager.start(o.workspaceId(), "claude"),
-    ]);
+    const results = await Promise.allSettled([own.start(ws, "claude"), own.start(ws, "claude")]);
     expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
     const started = await waitFor(pids, (v) => v.length >= 2);
     expect(started).toHaveLength(2);
 
-    expect((await call({ method: "DELETE", url: "/api/subscriptions/claude" })).statusCode).toBe(
-      204,
-    );
-    await manager.shutdown();
+    await own.logout(ws, "claude");
+    await own.shutdown();
     for (const pid of started) {
       expect(
         await waitFor(
@@ -526,6 +531,166 @@ describe("assinaturas: aviso de risco e login", () => {
         ),
       ).toBe(false);
     }
+    await expect(own.start(ws, "claude")).rejects.toThrow();
+  });
+});
+
+const status = (kind: string) => call({ method: "GET", url: `/api/subscriptions/${kind}` });
+const claudeMarker = () =>
+  join(dataDir, "subscriptions", o.workspaceId(), "claude", "fake-logged-in");
+const loginDirs = () => readdirSync(root).filter((n) => n.startsWith("botbot-login-"));
+
+describe("GET /api/subscriptions/:kind", () => {
+  it("sem linha no banco: not_connected, com a versão do CLI", async () => {
+    expect(await providerRow("chatgpt_subscription")).toBeNull();
+    const res = await status("chatgpt");
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      kind: "chatgpt",
+      providerId: null,
+      status: "not_connected",
+      account: null,
+      cliVersion: "codex-cli 0.177.4",
+      riskAcknowledgedAt: null,
+      lastError: null,
+    });
+  });
+
+  it("erro do R5: CLI logado, mas o último turno marcou a conta como desconectada", async () => {
+    const row = await providerRow("claude_subscription");
+    expect(row).toMatchObject({ status: "error" });
+    const res = await status("claude");
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      kind: "claude",
+      providerId: row?.id,
+      status: "error",
+      account: "conta@example.com",
+      cliVersion: "2.1.347 (Claude Code)",
+      riskAcknowledgedAt: row?.riskAcknowledgedAt?.toISOString(),
+      lastError: "A conta do Claude não está conectada",
+    });
+    // Mesma regra do GET /api/providers.
+    const list = (await call({ method: "GET", url: "/api/providers" })).json();
+    expect(list.find((p: { id: string }) => p.id === row?.id).status).toBe("erro");
+  });
+
+  it("conectado depois do teste de conexão", async () => {
+    const row = await providerRow("claude_subscription");
+    const test = await call({ method: "POST", url: `/api/providers/${row?.id}/test` });
+    expect(test.json()).toMatchObject({ ok: true });
+    const res = await status("claude");
+    expect(res.json()).toMatchObject({
+      providerId: row?.id,
+      status: "connected",
+      account: "conta@example.com",
+      lastError: null,
+    });
+  });
+
+  it("POST /api/providers/:id/test de assinatura invalida o cache de status", async () => {
+    const row = await providerRow("claude_subscription");
+    expect((await status("claude")).json().status).toBe("connected");
+    // O login some sem a API saber; sem invalidar, o cache seguraria "connected" por 60 s.
+    rmSync(claudeMarker());
+    try {
+      await call({ method: "POST", url: `/api/providers/${row?.id}/test` });
+      expect((await status("claude")).json()).toMatchObject({
+        status: "not_connected",
+        account: null,
+      });
+    } finally {
+      writeFileSync(claudeMarker(), "conta@example.com");
+      manager.invalidate(o.workspaceId(), "claude");
+    }
+  });
+
+  it("kind inválido → 404", async () => {
+    expect((await status("gemini")).statusCode).toBe(404);
+  });
+});
+
+describe("DELETE /api/subscriptions/:kind/login/:loginId", () => {
+  const cancel = (kind: string, id: string) =>
+    call({ method: "DELETE", url: `/api/subscriptions/${kind}/login/${id}` });
+
+  it("cancela o login em andamento: processo morto, pasta temporária apagada, credenciais intactas", async () => {
+    const row = await providerRow("claude_subscription");
+    const start = await call({ method: "POST", url: "/api/subscriptions/claude/login" });
+    expect(start.statusCode).toBe(200);
+    const { loginId } = start.json();
+    const pid = await pidOf("claude-login.pid");
+    expect(isAlive(pid)).toBe(true);
+
+    const res = await cancel("claude", loginId);
+    expect(res.statusCode).toBe(204);
+    expect(res.body).toBe("");
+    expect(
+      await waitFor(
+        () => isAlive(pid),
+        (v) => !v,
+      ),
+    ).toBe(false);
+    expect(await waitFor(loginDirs, (v) => v.length === 0)).toEqual([]);
+    expect((await loginState("claude", loginId)).statusCode).toBe(404);
+    // Nunca mexe nas credenciais salvas nem na linha do provedor.
+    expect(readFileSync(claudeMarker(), "utf8")).toBe("conta@example.com");
+    expect(existsSync(join(fakeDir, "claude-logout.called"))).toBe(false);
+    expect(await providerRow("claude_subscription")).toMatchObject({ id: row?.id });
+    // Cancelar de novo: já terminou.
+    expect((await cancel("claude", loginId)).statusCode).toBe(404);
+  });
+
+  it("login desconhecido → 404", async () => {
+    expect((await cancel("claude", randomUUID())).statusCode).toBe(404);
+    expect((await cancel("claude", "nao-e-uuid")).statusCode).toBe(404);
+    expect((await cancel("gemini", randomUUID())).statusCode).toBe(404);
+  });
+
+  it("login já concluído → 404, sem tocar nas credenciais", async () => {
+    const { loginId } = (
+      await call({ method: "POST", url: "/api/subscriptions/claude/login" })
+    ).json();
+    await call({
+      method: "POST",
+      url: `/api/subscriptions/claude/login/${loginId}/code`,
+      payload: { code: "codigo-certo" },
+    });
+    await waitState("claude", loginId, "conectado");
+    expect((await cancel("claude", loginId)).statusCode).toBe(404);
+    expect(readFileSync(claudeMarker(), "utf8")).toBe("conta@example.com");
+    expect(await providerRow("claude_subscription")).not.toBeNull();
+  });
+
+  it("login de outro workspace → 404 e o login continua", async () => {
+    const { loginId } = (
+      await call({ method: "POST", url: "/api/subscriptions/claude/login" })
+    ).json();
+    const pid = await pidOf("claude-login.pid");
+    const other = await makeWorkspace(s.db(), "Vizinho 2");
+    await s
+      .db()
+      .update(memberships)
+      .set({ workspaceId: other.id })
+      .where(eq(memberships.userId, o.userId()));
+    try {
+      expect((await cancel("claude", loginId)).statusCode).toBe(404);
+    } finally {
+      await s
+        .db()
+        .update(memberships)
+        .set({ workspaceId: o.workspaceId() })
+        .where(eq(memberships.userId, o.userId()));
+    }
+    expect(isAlive(pid)).toBe(true);
+    expect((await loginState("claude", loginId)).json().state).toBe("aguardando");
+    expect((await cancel("claude", loginId)).statusCode).toBe(204);
+    expect(
+      await waitFor(
+        () => isAlive(pid),
+        (v) => !v,
+      ),
+    ).toBe(false);
   });
 
   it("nada da saída do CLI aparece nas respostas nem no log", () => {

@@ -20,6 +20,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Env } from "../env.ts";
 import {
+  effectiveStatus,
   PARAM_OF,
   type SubscriptionManager,
   type SubscriptionStatus,
@@ -106,10 +107,9 @@ const isSubscription = (kind: string): kind is SubscriptionKind =>
  * turno com a conta desconectada, R5) → `erro`, com o `lastError` do banco.
  */
 function withSubscription(row: ProviderRow, sub: SubscriptionStatus) {
-  const status = sub.status === "ok" && row.status === "error" ? "erro" : sub.status;
   return {
     ...toPublic(row),
-    status,
+    status: effectiveStatus(sub, row.status),
     account: sub.account,
     cliVersion: sub.cliVersion,
     riskAcknowledgedAt: row.riskAcknowledgedAt,
@@ -306,6 +306,10 @@ export async function providerRoutes(
       status: result.ok ? "ok" : "error",
       lastError: error,
     });
+    // O teste é uma checagem explícita: o próximo status da assinatura vem do CLI, não do cache.
+    if (isSubscription(row.kind)) {
+      subscriptions.invalidate(request.ctx.workspaceId, PARAM_OF[row.kind]);
+    }
     if (!updated) return notFound(reply);
     return result.ok
       ? { ok: true, provider: toPublic(updated) }

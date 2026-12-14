@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +27,8 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     LOGIN_RATE_LIMIT: 100,
     VALKEY_URL: "redis://127.0.0.1:1",
     FILES_DIR: "/tmp/botbot-test-unused",
-    BOTBOT_DATA_DIR: "/tmp/botbot-test-unused-data",
+    // Só para validar o env: nada grava aqui. O `useTestServer` usa uma pasta temporária real.
+    BOTBOT_DATA_DIR: join(tmpdir(), `botbot-test-env-${randomUUID()}`),
     OLLAMA_URL: "http://127.0.0.1:1/v1",
     EMBEDDINGS_FAKE: true,
     AGENT_SUBSCRIPTIONS_FAKE: false,
@@ -69,9 +70,11 @@ export function useTestServer(
   const jobs: KnowledgeJob[] = [];
   const filesDir = mkdtempSync(join(tmpdir(), "botbot-api-files-"));
   const files = createDiskStore(filesDir);
+  /** Pasta de dados (credenciais das assinaturas) só deste arquivo; apagada no fim. */
+  const dataDir = mkdtempSync(join(tmpdir(), "botbot-api-data-"));
 
   beforeAll(async () => {
-    const env = testEnv(overrides);
+    const env = testEnv({ BOTBOT_DATA_DIR: dataDir, ...overrides });
     app = buildServer({
       db: t.db(),
       keys: loadMasterKeys({ BOTBOT_MASTER_KEY: env.BOTBOT_MASTER_KEY }),
@@ -89,9 +92,10 @@ export function useTestServer(
   afterAll(async () => {
     await app?.close();
     rmSync(filesDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
   });
 
-  return { app: () => app, db: t.db, logs, jobs, files, filesDir };
+  return { app: () => app, db: t.db, logs, jobs, files, filesDir, dataDir };
 }
 
 export const owner = {
