@@ -37,6 +37,14 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   // 5xx: resposta genérica; o erro vai para o log pelo serializer seguro (sem SQL/parâmetros).
   app.setErrorHandler((err: FastifyError, request, reply) => {
     const status = typeof err.statusCode === "number" ? err.statusCode : 500;
+    // JSON malformado: mensagem fixa (a do parser poderia ecoar trechos do corpo).
+    if (
+      err.code === "FST_ERR_CTP_INVALID_JSON_BODY" ||
+      err.code === "FST_ERR_CTP_INVALID_JSON" ||
+      (status === 400 && err instanceof SyntaxError)
+    ) {
+      return reply.code(400).send({ error: "invalid_json" });
+    }
     if (status < 500) {
       return reply.code(status).send({ error: err.code ?? "bad_request", message: err.message });
     }

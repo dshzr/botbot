@@ -3,9 +3,9 @@ import {
   arr,
   connectionTester,
   getJson,
+  guardedFetch,
   joinUrl,
   model,
-  noRedirectFetch,
   num,
   obj,
   requireSecret,
@@ -59,7 +59,7 @@ export function openrouterProvider(rec: ProviderRecord): ModelProvider {
         apiKey: requireSecret(rec),
         baseURL: baseUrl,
         compatibility: "strict",
-        fetch: noRedirectFetch,
+        fetch: guardedFetch,
       }).chat(modelId),
   };
 }

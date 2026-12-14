@@ -3,9 +3,9 @@ import {
   arr,
   connectionTester,
   getJson,
+  guardedFetch,
   joinUrl,
   model,
-  noRedirectFetch,
   num,
   obj,
   requireSecret,
@@ -53,8 +53,6 @@ export function googleProvider(rec: ProviderRecord): ModelProvider {
     listModels,
     testConnection: connectionTester(listModels, rec.secret),
     languageModel: (modelId) =>
-      createGoogle({ apiKey: requireSecret(rec), baseURL: baseUrl, fetch: noRedirectFetch })(
-        modelId,
-      ),
+      createGoogle({ apiKey: requireSecret(rec), baseURL: baseUrl, fetch: guardedFetch })(modelId),
   };
 }

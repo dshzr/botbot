@@ -3,9 +3,9 @@ import {
   arr,
   connectionTester,
   getJson,
+  guardedFetch,
   joinUrl,
   model,
-  noRedirectFetch,
   num,
   obj,
   str,
@@ -46,7 +46,7 @@ export function openaiCompatibleProvider(rec: ProviderRecord): ModelProvider {
         name: "openai_compatible",
         baseURL: baseUrl,
         ...(secret ? { apiKey: secret } : {}),
-        fetch: noRedirectFetch,
+        fetch: guardedFetch,
       }).chatModel(modelId),
   };
 }

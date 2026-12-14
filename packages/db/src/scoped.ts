@@ -194,6 +194,19 @@ export function scoped(db: Db, workspaceId: string) {
           if (!row) throw new Error("falha ao gravar cache de modelos");
           return row;
         },
+        /** Apaga o cache do provedor (ex.: mudou `baseUrl` ou chave); de outro workspace → null. */
+        remove: async (providerId: string) => {
+          const [row] = await db
+            .delete(aiModelsCache)
+            .where(
+              and(
+                eq(aiModelsCache.providerId, providerId),
+                eq(aiModelsCache.workspaceId, workspaceId),
+              ),
+            )
+            .returning();
+          return row ?? null;
+        },
       },
       remove: async (id: string) => {
         const [row] = await db

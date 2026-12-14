@@ -106,6 +106,18 @@ describe("scoped: cache de modelos", () => {
     await expect(sb.put(prov.id, ["x"])).rejects.toThrow(/provedor/);
     expect((await sa.get(prov.id))?.models).toEqual(["m1", "m2"]);
   });
+
+  it("remove apaga só o cache do próprio workspace", async () => {
+    const { db, a, b } = await twoWorkspaces();
+    const prov = await scoped(db, a.id).providers.insert(providerInput);
+    const sa = scoped(db, a.id).providers.modelsCache;
+    await sa.put(prov.id, ["m1"]);
+    expect(await scoped(db, b.id).providers.modelsCache.remove(prov.id)).toBeNull();
+    expect((await sa.get(prov.id))?.models).toEqual(["m1"]);
+    expect((await sa.remove(prov.id))?.providerId).toBe(prov.id);
+    expect(await sa.get(prov.id)).toBeNull();
+    expect(await sa.remove(prov.id)).toBeNull();
+  });
 });
 
 describe("scoped: versões de atendente", () => {

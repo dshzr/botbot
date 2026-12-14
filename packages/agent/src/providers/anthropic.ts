@@ -3,9 +3,9 @@ import {
   arr,
   connectionTester,
   getJson,
+  guardedFetch,
   joinUrl,
   model,
-  noRedirectFetch,
   num,
   obj,
   requireSecret,
@@ -56,7 +56,7 @@ export function anthropicProvider(rec: ProviderRecord): ModelProvider {
     listModels,
     testConnection: connectionTester(listModels, rec.secret),
     languageModel: (modelId) =>
-      createAnthropic({ apiKey: requireSecret(rec), baseURL: baseUrl, fetch: noRedirectFetch })(
+      createAnthropic({ apiKey: requireSecret(rec), baseURL: baseUrl, fetch: guardedFetch })(
         modelId,
       ),
   };

@@ -3,7 +3,15 @@ import type { AddressInfo } from "node:net";
 import { generateText, streamText, tool } from "ai";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { createProvider, isProviderKindAllowed, type ProviderRecord } from "../src/index.ts";
+import {
+  assertSafeBaseUrl,
+  createProvider,
+  isBlockedAddress,
+  isProviderKindAllowed,
+  MAX_RESPONSE_BYTES,
+  type ProviderRecord,
+  UnsafeBaseUrlError,
+} from "../src/index.ts";
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 
@@ -267,5 +275,120 @@ describe("languageModel dos provedores reais", () => {
     const m = createProvider(rec({ kind: "openai_compatible", baseUrl: `${base}/v1` }), test);
     expect(typeof m.languageModel("x")).toBe("object");
     expect(seen).toHaveLength(0);
+  });
+});
+
+describe("erros do provedor não refletem o corpo", () => {
+  const p = () => createProvider(rec({ kind: "openai", baseUrl: `${base}/v1` }), test);
+
+  it("corpo não-JSON → só 'HTTP <status>'", async () => {
+    handler = (_req, res) => res.writeHead(500).end(`<html>stack trace ${SECRET} interno</html>`);
+    expect(await p().testConnection()).toEqual({ ok: false, error: "HTTP 500" });
+  });
+
+  it("JSON com error.message → mensagem sem o segredo e limitada a 300 caracteres", async () => {
+    handler = json({ error: { message: `chave ${SECRET} ${"x".repeat(1000)}` } }, 403);
+    const r = await p().testConnection();
+    if (r.ok) throw new Error("esperava falha");
+    expect(r.error.startsWith("HTTP 403: chave ••••")).toBe(true);
+    expect(r.error).not.toContain(SECRET);
+    expect(r.error.length).toBeLessThanOrEqual("HTTP 403: ".length + 300);
+  });
+
+  it("falha de rede → 'connection_failed' genérico", async () => {
+    const closed = createServer();
+    await new Promise<void>((r) => closed.listen(0, "127.0.0.1", r));
+    const port = (closed.address() as AddressInfo).port;
+    await new Promise<void>((r) => closed.close(() => r()));
+    const r = await createProvider(
+      rec({ kind: "openai", baseUrl: `http://127.0.0.1:${port}/v1` }),
+      test,
+    ).testConnection();
+    expect(r).toEqual({ ok: false, error: "connection_failed" });
+  });
+
+  it("resposta acima do limite (sem content-length) → aborta com response_too_large", async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      const chunk = "x".repeat(1024 * 1024);
+      for (let i = 0; i <= MAX_RESPONSE_BYTES / chunk.length; i++) res.write(chunk);
+      res.end();
+    };
+    expect(await p().testConnection()).toEqual({ ok: false, error: "response_too_large" });
+  });
+
+  it("content-length declarado acima do limite → response_too_large", async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, { "content-length": String(MAX_RESPONSE_BYTES + 1) });
+      res.end();
+    };
+    expect(await p().testConnection()).toEqual({ ok: false, error: "response_too_large" });
+  });
+});
+
+describe("baseUrl: link-local e metadados bloqueados", () => {
+  it("isBlockedAddress: link-local, metadados e formas mapeadas; privado e loopback liberados", () => {
+    for (const a of [
+      "169.254.169.254",
+      "169.254.0.1",
+      "fe80::1",
+      "febf::1",
+      "fd00:ec2::254",
+      "::ffff:169.254.169.254",
+      "::ffff:a9fe:a9fe",
+      "[::ffff:a9fe:a9fe]",
+      "64:ff9b::a9fe:a9fe",
+    ]) {
+      expect(isBlockedAddress(a), a).toBe(true);
+    }
+    for (const a of ["127.0.0.1", "10.0.0.1", "192.168.1.10", "172.17.0.2", "::1", "fd12::1"]) {
+      expect(isBlockedAddress(a), a).toBe(false);
+    }
+  });
+
+  it("assertSafeBaseUrl: nomes de metadados, IP literal e nome que resolve para link-local", async () => {
+    for (const url of [
+      "http://169.254.169.254/latest",
+      "http://[::ffff:169.254.169.254]/",
+      "http://[fe80::1]:8080/v1",
+      "http://metadata.google.internal/computeMetadata",
+      "http://METADATA./",
+    ]) {
+      await expect(assertSafeBaseUrl(url), url).rejects.toBeInstanceOf(UnsafeBaseUrlError);
+    }
+    const lookup = async () => [{ address: "10.0.0.5" }, { address: "169.254.169.254" }];
+    await expect(assertSafeBaseUrl("http://ruim.example/v1", { lookup })).rejects.toBeInstanceOf(
+      UnsafeBaseUrlError,
+    );
+    const ok = async () => [{ address: "172.18.0.4" }];
+    await expect(
+      assertSafeBaseUrl("http://ollama:11434/v1", { lookup: ok }),
+    ).resolves.toBeUndefined();
+    await expect(assertSafeBaseUrl("http://127.0.0.1:11434/v1")).resolves.toBeUndefined();
+    const fails = async () => {
+      throw new Error("ENOTFOUND");
+    };
+    await expect(
+      assertSafeBaseUrl("http://sumiu.example", { lookup: fails, allowUnresolved: true }),
+    ).resolves.toBeUndefined();
+    await expect(assertSafeBaseUrl("http://sumiu.example", { lookup: fails })).rejects.toThrow();
+  });
+
+  it("listModels/testConnection não mandam a chave para endereço bloqueado", async () => {
+    const r = await createProvider(
+      rec({ kind: "openai", baseUrl: "http://169.254.169.254/v1" }),
+      test,
+    ).testConnection();
+    expect(r).toEqual({ ok: false, error: "base_url_not_allowed" });
+  });
+
+  it("languageModel também passa pela checagem", async () => {
+    const m = createProvider(
+      rec({ kind: "openai_compatible", baseUrl: "http://169.254.169.254/v1" }),
+      test,
+    ).languageModel("x");
+    await expect(generateText({ model: m, prompt: "oi", maxRetries: 0 })).rejects.toThrow(
+      /base_url_not_allowed/,
+    );
   });
 });

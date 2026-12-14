@@ -1,7 +1,10 @@
+import { assertSafeBaseUrl, UnsafeBaseUrlError } from "./ssrf.ts";
 import type { ModelInfo, ModelProvider, ProviderRecord } from "./types.ts";
 
 const TIMEOUT_MS = 15_000;
 const MAX_ERROR_CHARS = 300;
+/** Limite do corpo da resposta do provedor (listas de modelos cabem com folga). */
+export const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
 /** Troca toda ocorrência do segredo (e de prefixos/sufixos longos dele) por "••••". */
 export function redactSecret(text: string, secret: string | null | undefined): string {
@@ -16,38 +19,71 @@ export function redactSecret(text: string, secret: string | null | undefined): s
   return out;
 }
 
+function urlOf(input: Parameters<typeof fetch>[0]): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
+
 /**
- * `fetch` que nunca segue redirecionamento: a chave vai só para o host configurado.
- * Usado também nos provedores do AI SDK.
+ * `fetch` usado sempre que a chave é enviada (listagem e provedores do AI SDK): confere o host
+ * (`assertSafeBaseUrl`: link-local e metadados de nuvem bloqueados) e nunca segue
+ * redirecionamento, então a chave só vai para o host configurado.
  */
-export const noRedirectFetch: typeof fetch = (input, init) =>
-  fetch(input, { ...init, redirect: "error" });
+export const guardedFetch: typeof fetch = async (input, init) => {
+  await assertSafeBaseUrl(urlOf(input));
+  return fetch(input, { ...init, redirect: "error" });
+};
 
 /** Junta a base (sem `/` final) com o caminho. */
 export function joinUrl(base: string, path: string): string {
   return `${base.replace(/\/+$/, "")}${path}`;
 }
 
-function upstreamMessage(body: string): string {
+/** Só a mensagem de erro em JSON (`error`, `error.message` ou `message`); nunca o corpo cru. */
+function upstreamMessage(body: string): string | null {
   try {
     const parsed = JSON.parse(body) as { error?: unknown; message?: unknown };
     const err = parsed.error;
     if (typeof err === "string") return err;
-    if (
-      err &&
-      typeof err === "object" &&
-      typeof (err as { message?: unknown }).message === "string"
-    ) {
-      return (err as { message: string }).message;
-    }
+    const nested = err && typeof err === "object" ? (err as { message?: unknown }).message : null;
+    if (typeof nested === "string") return nested;
     if (typeof parsed.message === "string") return parsed.message;
   } catch {
-    // corpo não-JSON
+    // corpo não-JSON: não é refletido
   }
-  return body;
+  return null;
 }
 
-/** GET JSON com a chave nos headers; erros viram mensagens sem o segredo. */
+/** Lê o corpo com limite de tamanho; passou do limite, cancela e lança. */
+async function readCapped(res: Response, max: number): Promise<string> {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) {
+    await res.body?.cancel();
+    throw new Error("response_too_large");
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      throw new Error("response_too_large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * GET JSON com a chave nos headers. Erros não refletem o corpo do provedor: só a mensagem
+ * JSON (sem o segredo, até 300 caracteres) ou `HTTP <status>`; falha de rede vira
+ * `connection_failed`.
+ */
 export async function getJson(
   url: string,
   headers: Record<string, string>,
@@ -55,27 +91,32 @@ export async function getJson(
 ): Promise<unknown> {
   let res: Response;
   try {
-    res = await noRedirectFetch(url, {
+    res = await guardedFetch(url, {
       headers: { accept: "application/json", ...headers },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (err) {
-    const cause =
-      err instanceof Error && err.cause instanceof Error ? `: ${err.cause.message}` : "";
-    const msg = err instanceof Error ? `${err.message}${cause}` : String(err);
-    throw new Error(redactSecret(`Falha de rede ao falar com o provedor (${msg})`, secret));
+    if (err instanceof UnsafeBaseUrlError) throw err;
+    throw new Error("connection_failed");
   }
-  const text = await res.text();
+  let text: string;
+  try {
+    text = await readCapped(res, MAX_RESPONSE_BYTES);
+  } catch (err) {
+    if (err instanceof Error && err.message === "response_too_large") throw err;
+    throw new Error("connection_failed");
+  }
   if (!res.ok) {
-    const detail = upstreamMessage(text).trim().slice(0, MAX_ERROR_CHARS);
-    throw new Error(
-      redactSecret(`Provedor respondeu HTTP ${res.status}${detail ? `: ${detail}` : ""}`, secret),
+    const detail = redactSecret(upstreamMessage(text)?.trim() ?? "", secret).slice(
+      0,
+      MAX_ERROR_CHARS,
     );
+    throw new Error(`HTTP ${res.status}${detail ? `: ${detail}` : ""}`);
   }
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error("Resposta do provedor não é JSON");
+    throw new Error("invalid_response");
   }
 }
 

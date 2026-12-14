@@ -1,9 +1,11 @@
 import {
+  assertSafeBaseUrl,
   createProvider,
   isProviderKindAllowed,
   type ModelInfo,
   type ModelProvider,
   redactSecret,
+  UnsafeBaseUrlError,
 } from "@botbot/agent";
 import { decryptSecret, encryptSecret, last4, type MasterKeys } from "@botbot/core";
 import { type aiProviders, type Db, PROVIDER_KINDS, scoped } from "@botbot/db";
@@ -16,9 +18,15 @@ type ProviderRow = typeof aiProviders.$inferSelect;
 const MODELS_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ERROR_CHARS = 500;
 
+/** Só origem + caminho: http(s), sem usuário/senha, query ou fragmento. */
 const HttpUrl = z
   .url({ protocol: /^https?$/ })
   .max(2000)
+  .refine((raw) => !/[?#]/.test(raw), "sem query nem fragmento")
+  .refine((raw) => {
+    const u = new URL(raw);
+    return u.username === "" && u.password === "" && !raw.includes("@");
+  }, "sem usuário/senha")
   .transform((u) => u.replace(/\/+$/, ""));
 const Name = z.string().trim().min(1).max(100);
 const Secret = z.string().trim().min(1).max(1000);
@@ -62,6 +70,24 @@ const fieldsOf = (err: z.ZodError) => err.issues.map((i) => i.path.join("."));
 
 const notFound = (reply: FastifyReply) => reply.code(404).send({ error: "not_found" });
 
+/**
+ * Link-local e metadados de nuvem → false (o resto, inclusive rede privada e loopback, passa).
+ * DNS que não resolve agora não bloqueia: a checagem se repete antes de cada envio da chave.
+ */
+async function baseUrlAllowed(url: string | null | undefined): Promise<boolean> {
+  if (!url) return true;
+  try {
+    await assertSafeBaseUrl(url, { allowUnresolved: true });
+    return true;
+  } catch (err) {
+    if (err instanceof UnsafeBaseUrlError) return false;
+    throw err;
+  }
+}
+
+const baseUrlNotAllowed = (reply: FastifyReply) =>
+  reply.code(400).send({ error: "base_url_not_allowed" });
+
 export async function providerRoutes(
   app: FastifyInstance,
   opts: { db: Db; keys: MasterKeys; env: Env },
@@ -98,6 +124,7 @@ export async function providerRoutes(
       return reply.code(400).send({ error: "provider_not_allowed" });
     }
     if (kind === "openai_compatible" && !baseUrl) return invalid(reply, ["baseUrl"]);
+    if (!(await baseUrlAllowed(baseUrl))) return baseUrlNotAllowed(reply);
     const row = await scoped(db, request.ctx.workspaceId).providers.insert({
       kind,
       name,
@@ -127,21 +154,32 @@ export async function providerRoutes(
 
     const nextBaseUrl = baseUrl === undefined ? current.baseUrl : baseUrl;
     if (current.kind === "openai_compatible" && !nextBaseUrl) return invalid(reply, ["baseUrl"]);
+    const baseUrlChanged = nextBaseUrl !== current.baseUrl;
+    // Sem isto, quem sequestrasse a sessão apontaria o baseUrl para outro host e o próximo
+    // /test ou /models mandaria a chave guardada para lá. `secret: null` também conta
+    // (remove a chave explicitamente).
+    if (baseUrlChanged && secret === undefined) {
+      return reply.code(400).send({ error: "secret_required_on_baseurl_change" });
+    }
+    if (baseUrlChanged && !(await baseUrlAllowed(nextBaseUrl))) return baseUrlNotAllowed(reply);
 
     const patch: Parameters<typeof providers.update>[1] = {};
     if (name !== undefined) patch.name = name;
-    if (baseUrl !== undefined) patch.baseUrl = baseUrl;
+    if (baseUrlChanged) patch.baseUrl = nextBaseUrl;
     if (secret !== undefined) {
       patch.secretEnc = secret ? encryptSecret(secret, keys) : null;
       patch.secretLast4 = secret ? last4(secret) : null;
     }
-    // Mudou para onde/como conecta: o último teste não vale mais.
-    if (baseUrl !== undefined || secret !== undefined) {
+    // Mudou para onde/como conecta: o último teste e a lista de modelos não valem mais.
+    const connectionChanged = baseUrlChanged || secret !== undefined;
+    if (connectionChanged) {
       patch.status = "unknown";
       patch.lastError = null;
     }
     const row = await providers.update(current.id, patch);
-    return row ? toPublic(row) : notFound(reply);
+    if (!row) return notFound(reply);
+    if (connectionChanged) await providers.modelsCache.remove(row.id);
+    return toPublic(row);
   });
 
   app.delete("/api/providers/:id", async (request, reply) => {

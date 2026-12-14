@@ -3,9 +3,9 @@ import {
   arr,
   connectionTester,
   getJson,
+  guardedFetch,
   joinUrl,
   model,
-  noRedirectFetch,
   obj,
   requireSecret,
   str,
@@ -37,8 +37,6 @@ export function openaiProvider(rec: ProviderRecord): ModelProvider {
     listModels,
     testConnection: connectionTester(listModels, rec.secret),
     languageModel: (modelId) =>
-      createOpenAI({ apiKey: requireSecret(rec), baseURL: baseUrl, fetch: noRedirectFetch })(
-        modelId,
-      ),
+      createOpenAI({ apiKey: requireSecret(rec), baseURL: baseUrl, fetch: guardedFetch })(modelId),
   };
 }

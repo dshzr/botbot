@@ -217,7 +217,8 @@ describe("teste de conexão e modelos", () => {
     };
     const res = await req({ method: "GET", url: `/api/providers/${id}/models?refresh=1` });
     expect(res.statusCode).toBe(502);
-    expect(res.body).not.toContain(SECRET);
+    expect(res.json()).toEqual({ error: "provider_error", message: "HTTP 500" });
+    expect(res.body).not.toContain("boom");
   });
 
   it("DELETE remove → 204 e some da lista", async () => {
@@ -225,6 +226,150 @@ describe("teste de conexão e modelos", () => {
     expect(res.statusCode).toBe(204);
     const list = await req({ method: "GET", url: "/api/providers" });
     expect(list.json().map((p: { id: string }) => p.id)).not.toContain(id);
+  });
+});
+
+describe("baseUrl: troca exige chave, endereços bloqueados e cache", () => {
+  let id = "";
+  const v2 = () => upstreamUrl.replace(/\/v1$/, "/v2");
+  const cacheRow = async () =>
+    (await s.db().execute(sql`select provider_id from ai_models_cache where provider_id = ${id}`))
+      .length;
+
+  beforeAll(async () => {
+    const res = await req({
+      method: "POST",
+      url: "/api/providers",
+      payload: { kind: "openai_compatible", name: "Troca", baseUrl: upstreamUrl, secret: SECRET },
+    });
+    id = res.json().id;
+  });
+
+  it("PATCH muda baseUrl sem secret → 400 secret_required_on_baseurl_change", async () => {
+    const res = await req({
+      method: "PATCH",
+      url: `/api/providers/${id}`,
+      payload: { baseUrl: v2() },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "secret_required_on_baseurl_change" });
+    const [row] = await s.db().select().from(aiProviders).where(eq(aiProviders.id, id));
+    expect(row?.baseUrl).toBe(upstreamUrl);
+  });
+
+  it("PATCH com o mesmo baseUrl (só barra final diferente) sem secret → 200", async () => {
+    const res = await req({
+      method: "PATCH",
+      url: `/api/providers/${id}`,
+      payload: { baseUrl: `${upstreamUrl}/`, name: "Troca 2" },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it("PATCH baseUrl + secret juntos → 200 e o cache de modelos é apagado", async () => {
+    handler = okModels(["antes"]);
+    await req({ method: "GET", url: `/api/providers/${id}/models` });
+    expect(await cacheRow()).toBe(1);
+
+    const res = await req({
+      method: "PATCH",
+      url: `/api/providers/${id}`,
+      payload: { baseUrl: v2(), secret: SECRET2 },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      baseUrl: v2(),
+      secretPreview: "••••xwvu",
+      status: "unknown",
+    });
+    expect(await cacheRow()).toBe(0);
+
+    handler = okModels(["depois"]);
+    const models = await req({ method: "GET", url: `/api/providers/${id}/models` });
+    expect(models.json().models.map((m: { id: string }) => m.id)).toEqual(["depois"]);
+  });
+
+  it("PATCH só do secret também apaga o cache", async () => {
+    expect(await cacheRow()).toBe(1);
+    const res = await req({
+      method: "PATCH",
+      url: `/api/providers/${id}`,
+      payload: { secret: SECRET },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(await cacheRow()).toBe(0);
+  });
+
+  it("PATCH só do nome mantém o cache", async () => {
+    handler = okModels(["m"]);
+    await req({ method: "GET", url: `/api/providers/${id}/models` });
+    await req({ method: "PATCH", url: `/api/providers/${id}`, payload: { name: "Outro nome" } });
+    expect(await cacheRow()).toBe(1);
+  });
+
+  it("link-local e metadados → 400 base_url_not_allowed (POST e PATCH)", async () => {
+    for (const baseUrl of [
+      "http://169.254.169.254/latest",
+      "http://[fe80::1]/v1",
+      "http://[::ffff:169.254.169.254]/v1",
+      "http://metadata.google.internal/v1",
+    ]) {
+      const post = await req({
+        method: "POST",
+        url: "/api/providers",
+        payload: { kind: "openai_compatible", name: "x", baseUrl, secret: SECRET },
+      });
+      expect(post.statusCode, baseUrl).toBe(400);
+      expect(post.json()).toEqual({ error: "base_url_not_allowed" });
+      const patch = await req({
+        method: "PATCH",
+        url: `/api/providers/${id}`,
+        payload: { baseUrl, secret: SECRET },
+      });
+      expect(patch.statusCode, baseUrl).toBe(400);
+      expect(patch.json()).toEqual({ error: "base_url_not_allowed" });
+    }
+  });
+
+  it("loopback e rede privada continuam permitidos", async () => {
+    for (const baseUrl of ["http://127.0.0.1:11434/v1", "http://10.0.0.5:11434/v1"]) {
+      const res = await req({
+        method: "POST",
+        url: "/api/providers",
+        payload: { kind: "openai_compatible", name: "Ollama", baseUrl },
+      });
+      expect(res.statusCode, baseUrl).toBe(201);
+    }
+  });
+
+  it("baseUrl com usuário/senha, query ou fragmento → 400 invalid_body", async () => {
+    for (const baseUrl of [
+      "http://user:pass@127.0.0.1/v1",
+      "http://user@127.0.0.1/v1",
+      "http://127.0.0.1/v1?x=1",
+      "http://127.0.0.1/v1?",
+      "http://127.0.0.1/v1#frag",
+    ]) {
+      const res = await req({
+        method: "POST",
+        url: "/api/providers",
+        payload: { kind: "openai_compatible", name: "x", baseUrl },
+      });
+      expect(res.statusCode, baseUrl).toBe(400);
+      expect(res.json().error, baseUrl).toBe("invalid_body");
+    }
+  });
+
+  it("JSON malformado → 400 invalid_json sem ecoar o corpo", async () => {
+    const res = await req({
+      method: "POST",
+      url: "/api/providers",
+      headers: { "content-type": "application/json" },
+      payload: `{"secret": "${SECRET}", oops`,
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "invalid_json" });
+    expect(res.body).not.toContain(SECRET);
   });
 });
 
