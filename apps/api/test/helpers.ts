@@ -50,7 +50,15 @@ export class LogCapture extends Writable {
 export function useTestServer(
   overrides: Partial<Env> = {},
   deps: Partial<
-    Pick<ServerDeps, "playgroundPingMs" | "embedderFor" | "urlLookup" | "enqueue">
+    Pick<
+      ServerDeps,
+      | "playgroundPingMs"
+      | "embedderFor"
+      | "urlLookup"
+      | "enqueue"
+      | "subscriptions"
+      | "createProvider"
+    >
   > = {},
 ) {
   const t = useTestDb();

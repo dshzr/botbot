@@ -49,6 +49,10 @@ const EnvSchema = z
       .string()
       .default("./.data")
       .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
+    /** Só para testes e desenvolvimento: aponta um `claude` falso. Padrão: o do Agent SDK fixado. */
+    CLAUDE_BIN: z.string().optional(),
+    /** Só para testes e desenvolvimento: aponta um `codex` falso. Padrão: o do `@openai/codex` fixado. */
+    CODEX_BIN: z.string().optional(),
     OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
     /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
     EMBEDDINGS_FAKE: z
@@ -63,6 +67,11 @@ const EnvSchema = z
         path: ["EMBEDDINGS_FAKE"],
         message: "só é aceito com NODE_ENV=test",
       });
+    }
+    for (const key of ["CLAUDE_BIN", "CODEX_BIN"] as const) {
+      if (env[key] && env.NODE_ENV === "production") {
+        ctx.addIssue({ code: "custom", path: [key], message: "não é aceito em produção" });
+      }
     }
     if (env.NODE_ENV === "production" && !env.SETUP_TOKEN) {
       ctx.addIssue({

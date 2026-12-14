@@ -1,6 +1,8 @@
 import {
+  CHATGPT_NOT_CONNECTED_MESSAGE,
   type ChatMessage,
-  createProvider,
+  CLAUDE_NOT_CONNECTED_MESSAGE,
+  type createProvider,
   type ModelProvider,
   ProviderConfigError,
   redactSecret,
@@ -9,7 +11,13 @@ import {
   type TurnResult,
 } from "@botbot/agent";
 import { type AttendantConfig, decryptSecret, type MasterKeys } from "@botbot/core";
-import { type aiProviders, type Db, SUBSCRIPTION_KINDS, scoped } from "@botbot/db";
+import {
+  type aiProviders,
+  type Db,
+  SUBSCRIPTION_KINDS,
+  type SubscriptionKind,
+  scoped,
+} from "@botbot/db";
 import {
   type Embedder,
   prepareKnowledge,
@@ -20,6 +28,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Env } from "../env.ts";
 import { attendantService } from "../services/attendants.ts";
+import { PARAM_OF, type SubscriptionManager } from "../services/subscription-login.ts";
 import { IdParams, invalidBody, issuesOf, notFound, UUID } from "./common.ts";
 
 type ProviderRow = typeof aiProviders.$inferSelect;
@@ -87,6 +96,13 @@ type Built = { row: ProviderRow; provider: ModelProvider; secret: string | null 
 
 const notReady = (reply: FastifyReply) => reply.code(409).send({ error: "attendant_not_ready" });
 
+const NOT_CONNECTED: Record<SubscriptionKind, string> = {
+  claude_subscription: CLAUDE_NOT_CONNECTED_MESSAGE,
+  chatgpt_subscription: CHATGPT_NOT_CONNECTED_MESSAGE,
+};
+const isSubscriptionKind = (kind: string): kind is SubscriptionKind =>
+  (SUBSCRIPTION_KINDS as readonly string[]).includes(kind);
+
 export async function playgroundRoutes(
   app: FastifyInstance,
   opts: {
@@ -95,6 +111,8 @@ export async function playgroundRoutes(
     env: Env;
     pingIntervalMs?: number;
     embedderFor?: (workspaceId: string) => Promise<Embedder>;
+    subscriptions: SubscriptionManager;
+    createProvider: typeof createProvider;
   },
 ) {
   const { db, keys, env } = opts;
@@ -121,9 +139,14 @@ export async function playgroundRoutes(
     if (!row) return null;
     const secret = row.secretEnc ? decryptSecret(row.secretEnc, keys) : null;
     try {
-      const provider = createProvider(
+      const provider = opts.createProvider(
         { id: row.id, workspaceId: row.workspaceId, kind: row.kind, baseUrl: row.baseUrl, secret },
-        { nodeEnv: env.NODE_ENV, dataDir: env.BOTBOT_DATA_DIR },
+        {
+          nodeEnv: env.NODE_ENV,
+          dataDir: env.BOTBOT_DATA_DIR,
+          ...(env.CLAUDE_BIN ? { claudeBin: env.CLAUDE_BIN } : {}),
+          ...(env.CODEX_BIN ? { codexBin: env.CODEX_BIN } : {}),
+        },
       );
       return { row, provider, secret };
     } catch (err) {
@@ -261,6 +284,21 @@ export async function playgroundRoutes(
       });
     } catch (err) {
       request.log.error({ err }, "failed to record playground run");
+    }
+
+    // R5: assinatura que respondeu "não conectada" fica com status de erro na tela.
+    for (const which of result?.notConnected ?? []) {
+      const row = which === "primary" ? principal.row : fallback?.row;
+      if (!row || !isSubscriptionKind(row.kind)) continue;
+      try {
+        await scoped(db, workspaceId).providers.update(row.id, {
+          status: "error",
+          lastError: NOT_CONNECTED[row.kind],
+        });
+      } catch (err) {
+        request.log.error({ err }, "failed to mark subscription as not connected");
+      }
+      opts.subscriptions.invalidate(workspaceId, PARAM_OF[row.kind]);
     }
 
     if (result) {

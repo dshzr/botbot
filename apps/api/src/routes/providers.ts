@@ -1,6 +1,6 @@
 import {
   assertSafeBaseUrl,
-  createProvider,
+  type createProvider,
   isProviderKindAllowed,
   type ModelInfo,
   type ModelProvider,
@@ -8,10 +8,22 @@ import {
   UnsafeBaseUrlError,
 } from "@botbot/agent";
 import { decryptSecret, encryptSecret, last4, type MasterKeys } from "@botbot/core";
-import { type aiProviders, type Db, PROVIDER_KINDS, SUBSCRIPTION_KINDS, scoped } from "@botbot/db";
+import {
+  type aiProviders,
+  type Db,
+  PROVIDER_KINDS,
+  SUBSCRIPTION_KINDS,
+  type SubscriptionKind,
+  scoped,
+} from "@botbot/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Env } from "../env.ts";
+import {
+  PARAM_OF,
+  type SubscriptionManager,
+  type SubscriptionStatus,
+} from "../services/subscription-login.ts";
 import { IdParams, notFound } from "./common.ts";
 
 type ProviderRow = typeof aiProviders.$inferSelect;
@@ -85,7 +97,24 @@ async function baseUrlAllowed(url: string | null | undefined): Promise<boolean> 
   }
 }
 
-const isSubscription = (kind: string) => (SUBSCRIPTION_KINDS as readonly string[]).includes(kind);
+const isSubscription = (kind: string): kind is SubscriptionKind =>
+  (SUBSCRIPTION_KINDS as readonly string[]).includes(kind);
+
+/**
+ * Assinatura na lista: o `status` vem do CLI oficial (`auth status`, em cache por 60 s) e vira
+ * `ok` | `nao_conectado` | `erro`. Logada, mas com o último uso marcado como erro no banco (ex.:
+ * turno com a conta desconectada, R5) → `erro`, com o `lastError` do banco.
+ */
+function withSubscription(row: ProviderRow, sub: SubscriptionStatus) {
+  const status = sub.status === "ok" && row.status === "error" ? "erro" : sub.status;
+  return {
+    ...toPublic(row),
+    status,
+    account: sub.account,
+    cliVersion: sub.cliVersion,
+    riskAcknowledgedAt: row.riskAcknowledgedAt,
+  };
+}
 
 /** Assinatura não tem chave nem URL: quem manda um dos dois está errado. */
 const fieldNotAllowed = (reply: FastifyReply, fields: string[]) =>
@@ -102,17 +131,28 @@ const baseUrlNotAllowed = (reply: FastifyReply) =>
 
 export async function providerRoutes(
   app: FastifyInstance,
-  opts: { db: Db; keys: MasterKeys; env: Env },
+  opts: {
+    db: Db;
+    keys: MasterKeys;
+    env: Env;
+    subscriptions: SubscriptionManager;
+    createProvider: typeof createProvider;
+  },
 ) {
-  const { db, keys, env } = opts;
+  const { db, keys, env, subscriptions } = opts;
   const nodeEnv = env.NODE_ENV;
 
   /** Cria o provedor do agente com o segredo descriptografado (só em memória). */
   function build(row: ProviderRow): { provider: ModelProvider; secret: string | null } {
     const secret = row.secretEnc ? decryptSecret(row.secretEnc, keys) : null;
-    const provider = createProvider(
+    const provider = opts.createProvider(
       { id: row.id, workspaceId: row.workspaceId, kind: row.kind, baseUrl: row.baseUrl, secret },
-      { nodeEnv, dataDir: env.BOTBOT_DATA_DIR },
+      {
+        nodeEnv,
+        dataDir: env.BOTBOT_DATA_DIR,
+        ...(env.CLAUDE_BIN ? { claudeBin: env.CLAUDE_BIN } : {}),
+        ...(env.CODEX_BIN ? { codexBin: env.CODEX_BIN } : {}),
+      },
     );
     return { provider, secret };
   }
@@ -124,8 +164,15 @@ export async function providerRoutes(
   }
 
   app.get("/api/providers", async (request) => {
-    const rows = await scoped(db, request.ctx.workspaceId).providers.list();
-    return rows.map(toPublic);
+    const { workspaceId } = request.ctx;
+    const rows = await scoped(db, workspaceId).providers.list();
+    return Promise.all(
+      rows.map(async (row) =>
+        isSubscription(row.kind)
+          ? withSubscription(row, await subscriptions.status(workspaceId, PARAM_OF[row.kind]))
+          : toPublic(row),
+      ),
+    );
   });
 
   app.post("/api/providers", async (request, reply) => {

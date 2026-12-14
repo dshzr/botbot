@@ -1,3 +1,14 @@
+export {
+  bundledClaudeBin,
+  type ClaudeCli,
+  claudeCli,
+} from "./providers/claude-subscription/cli.ts";
+export { buildEnv as claudeProcessEnv } from "./providers/claude-subscription/env.ts";
+export { NOT_CONNECTED_MESSAGE as CLAUDE_NOT_CONNECTED_MESSAGE } from "./providers/claude-subscription/run-attempt.ts";
+export { bundledCodexBin } from "./providers/codex/bin.ts";
+export { type CodexCli, codexCli } from "./providers/codex/cli.ts";
+export { buildEnv as codexProcessEnv } from "./providers/codex/env.ts";
+export { NOT_CONNECTED_MESSAGE as CHATGPT_NOT_CONNECTED_MESSAGE } from "./providers/codex/run-attempt.ts";
 export { fakeAgentProvider } from "./providers/fake.ts";
 export { MAX_RESPONSE_BYTES, redactSecret } from "./providers/http.ts";
 export { OPENAI_BASE_URL } from "./providers/openai.ts";

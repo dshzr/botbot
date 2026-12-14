@@ -1,4 +1,5 @@
 import type { Writable } from "node:stream";
+import { createProvider as defaultCreateProvider } from "@botbot/agent";
 import type { MasterKeys } from "@botbot/core";
 import type { Db } from "@botbot/db";
 import type { FileStore } from "@botbot/files";
@@ -22,8 +23,13 @@ import { meRoutes } from "./routes/me.ts";
 import { playgroundRoutes } from "./routes/playground.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { setupRoutes } from "./routes/setup.ts";
+import { subscriptionRoutes } from "./routes/subscriptions.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
 import type { Enqueue, UrlLookup } from "./services/knowledge.ts";
+import {
+  createSubscriptionManager,
+  type SubscriptionManager,
+} from "./services/subscription-login.ts";
 
 export type ServerDeps = {
   db: Db;
@@ -44,6 +50,13 @@ export type ServerDeps = {
   enqueue: Enqueue;
   /** Troca a resolução de DNS da checagem de URL de fontes (testes). */
   urlLookup?: UrlLookup;
+  /**
+   * Login e status das assinaturas (Claude/ChatGPT). Padrão: gerenciador com os binários
+   * fixados (ou `CLAUDE_BIN`/`CODEX_BIN`) e o relógio do sistema; os testes injetam o relógio.
+   */
+  subscriptions?: SubscriptionManager;
+  /** Troca a fábrica de provedores (testes). Padrão: `createProvider` do `@botbot/agent`. */
+  createProvider?: typeof defaultCreateProvider;
 };
 
 /** Monta o servidor sem ler `process.env`: tudo chega por `deps`. */
@@ -85,7 +98,24 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.register(setupRoutes, { db, auth, env });
   app.register(meRoutes);
   app.register(workspaceRoutes, { db });
-  app.register(providerRoutes, { db, keys: deps.keys, env });
+  const subscriptions =
+    deps.subscriptions ??
+    createSubscriptionManager({
+      dataDir: env.BOTBOT_DATA_DIR,
+      claudeBin: env.CLAUDE_BIN,
+      codexBin: env.CODEX_BIN,
+    });
+  // Nenhum processo de login sobrevive ao servidor.
+  app.addHook("onClose", async () => subscriptions.shutdown());
+  const makeProvider = deps.createProvider ?? defaultCreateProvider;
+  app.register(providerRoutes, {
+    db,
+    keys: deps.keys,
+    env,
+    subscriptions,
+    createProvider: makeProvider,
+  });
+  app.register(subscriptionRoutes, { db, subscriptions });
   app.register(attendantRoutes, { db });
   const embedderFor =
     deps.embedderFor ??
@@ -113,6 +143,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     keys: deps.keys,
     env,
     embedderFor,
+    subscriptions,
+    createProvider: makeProvider,
     ...(deps.playgroundPingMs !== undefined ? { pingIntervalMs: deps.playgroundPingMs } : {}),
   });
 
