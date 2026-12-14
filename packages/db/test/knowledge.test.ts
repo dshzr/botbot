@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scoped, sql } from "../src/index.ts";
+import { ParentGoneError, scoped, sql } from "../src/index.ts";
 import { makeWorkspace, useTestDb } from "../src/testing.ts";
 
 const t = useTestDb();
@@ -196,8 +196,12 @@ describe("knowledge: isolamento entre workspaces", () => {
     expect(await sb.knowledgeSources.update(source.id, { status: "erro" })).toBeNull();
     expect(await sb.knowledgeSources.remove(source.id)).toBeNull();
     expect(await sb.knowledgeChunks.countFor(faq.id)).toBe(0);
-    await expect(sb.knowledgeChunks.replaceForSource(source.id, [chunk("y")])).rejects.toThrow();
-    await expect(sb.knowledgeChunks.replaceForEntry(entry.id, chunk("y"))).rejects.toThrow();
+    await expect(sb.knowledgeChunks.replaceForSource(source.id, [chunk("y")])).rejects.toThrow(
+      ParentGoneError,
+    );
+    await expect(sb.knowledgeChunks.replaceForEntry(entry.id, chunk("y"))).rejects.toThrow(
+      ParentGoneError,
+    );
 
     expect((await sa.faqs.get(faq.id))?.name).toBe("Vendas");
     expect(await sa.knowledgeChunks.countFor(faq.id)).toBe(1);
@@ -215,13 +219,19 @@ describe("knowledge: isolamento entre workspaces", () => {
     ).rejects.toThrow();
   });
 
-  it("update não deixa mover entrada/fonte para FAQ de outro workspace", async () => {
-    const { db, a, b } = await twoWorkspaces();
-    const faqA = await scoped(db, a.id).faqs.insert({ name: "A" });
-    const sb = scoped(db, b.id);
-    const faqB = await sb.faqs.insert({ name: "B" });
-    const entry = await sb.faqEntries.insert({ faqId: faqB.id, question: "q", answer: "r" });
-    await expect(sb.faqEntries.update(entry.id, { faqId: faqA.id })).rejects.toThrow();
+  it("update ignora faqId: entrada e fonte não mudam de FAQ", async () => {
+    const { db, a } = await twoWorkspaces();
+    const s = scoped(db, a.id);
+    const faq1 = await s.faqs.insert({ name: "1" });
+    const faq2 = await s.faqs.insert({ name: "2" });
+    const entry = await s.faqEntries.insert({ faqId: faq1.id, question: "q", answer: "r" });
+    const source = await s.knowledgeSources.insert({ faqId: faq1.id, kind: "file", title: "a" });
+    // O tipo do patch não aceita faqId; em runtime (JS/any) ele é descartado.
+    const bad = { faqId: faq2.id, answer: "novo" } as never;
+    expect((await s.faqEntries.update(entry.id, bad))?.faqId).toBe(faq1.id);
+    expect(
+      (await s.knowledgeSources.update(source.id, { ...(bad as object), title: "b" }))?.faqId,
+    ).toBe(faq1.id);
   });
 
   it("ownedIds devolve só os ids do workspace", async () => {

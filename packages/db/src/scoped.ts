@@ -21,14 +21,27 @@ export type WorkspacePatch = Partial<Pick<typeof workspaces.$inferInsert, "name"
 export type NewFaq = Omit<typeof faqs.$inferInsert, Managed>;
 export type FaqPatch = Partial<NewFaq>;
 export type NewFaqEntry = Omit<typeof faqEntries.$inferInsert, Managed>;
-export type FaqEntryPatch = Partial<NewFaqEntry>;
+/** `faqId` fica de fora: mover a entrada deixaria os pedaços com o `faq_id` antigo. */
+export type FaqEntryPatch = Partial<Omit<NewFaqEntry, "faqId">>;
 export type NewKnowledgeSource = Omit<typeof knowledgeSources.$inferInsert, Managed>;
-export type KnowledgeSourcePatch = Partial<NewKnowledgeSource>;
+export type KnowledgeSourcePatch = Partial<Omit<NewKnowledgeSource, "faqId">>;
 /** Pedaço a gravar: `faqId`, `sourceId`, `entryId` e `ord` vêm do repositório. */
 export type NewKnowledgeChunk = Omit<
   typeof knowledgeChunks.$inferInsert,
   Managed | "faqId" | "sourceId" | "entryId" | "ord" | "tsv"
 >;
+
+/** A fonte ou entrada não existe mais (apagada enquanto era indexada) neste workspace. */
+export class ParentGoneError extends Error {
+  override name = "ParentGoneError";
+  readonly parent: "source" | "entry";
+  readonly id: string;
+  constructor(parent: "source" | "entry", id: string) {
+    super(`${parent === "source" ? "fonte" : "entrada"} não encontrada neste workspace`);
+    this.parent = parent;
+    this.id = id;
+  }
+}
 
 /** Remove do patch o que o chamador nunca pode alterar. */
 function sanitize<T extends object>(patch: T): T {
@@ -272,12 +285,9 @@ export function scoped(db: DbExecutor, workspaceId: string) {
         return row;
       },
       update: async (id: string, patch: FaqEntryPatch) => {
-        if (patch.faqId !== undefined && !(await ownsFaq(patch.faqId))) {
-          throw new Error("FAQ não encontrado neste workspace");
-        }
         const [row] = await db
           .update(faqEntries)
-          .set({ ...sanitize(patch), updatedAt: new Date() })
+          .set({ ...sanitize(patch), faqId: undefined, updatedAt: new Date() })
           .where(and(eq(faqEntries.id, id), eq(faqEntries.workspaceId, workspaceId)))
           .returning();
         return row ?? null;
@@ -317,12 +327,9 @@ export function scoped(db: DbExecutor, workspaceId: string) {
         return row;
       },
       update: async (id: string, patch: KnowledgeSourcePatch) => {
-        if (patch.faqId !== undefined && !(await ownsFaq(patch.faqId))) {
-          throw new Error("FAQ não encontrado neste workspace");
-        }
         const [row] = await db
           .update(knowledgeSources)
-          .set({ ...sanitize(patch), updatedAt: new Date() })
+          .set({ ...sanitize(patch), faqId: undefined, updatedAt: new Date() })
           .where(and(eq(knowledgeSources.id, id), eq(knowledgeSources.workspaceId, workspaceId)))
           .returning();
         return row ?? null;
@@ -339,7 +346,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
     knowledgeChunks: {
       /**
        * Troca, numa transação, todos os pedaços da fonte pelos novos (`ord` = posição no array)
-       * e atualiza `chunk_count`. Fonte de outro workspace (ou inexistente) lança erro.
+       * e atualiza `chunk_count`. Fonte de outro workspace (ou inexistente) lança `ParentGoneError`.
        */
       replaceForSource: (sourceId: string, chunks: NewKnowledgeChunk[]) =>
         db.transaction(async (tx) => {
@@ -350,7 +357,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
               and(eq(knowledgeSources.id, sourceId), eq(knowledgeSources.workspaceId, workspaceId)),
             )
             .for("update");
-          if (!source) throw new Error("fonte não encontrada neste workspace");
+          if (!source) throw new ParentGoneError("source", sourceId);
           await tx
             .delete(knowledgeChunks)
             .where(
@@ -384,7 +391,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
             .from(faqEntries)
             .where(and(eq(faqEntries.id, entryId), eq(faqEntries.workspaceId, workspaceId)))
             .for("update");
-          if (!entry) throw new Error("entrada não encontrada neste workspace");
+          if (!entry) throw new ParentGoneError("entry", entryId);
           await tx
             .delete(knowledgeChunks)
             .where(

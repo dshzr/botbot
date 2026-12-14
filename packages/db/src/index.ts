@@ -14,6 +14,7 @@ export {
   type NewFaqEntry,
   type NewKnowledgeChunk,
   type NewKnowledgeSource,
+  ParentGoneError,
   type Scoped,
   scoped,
   type WorkspacePatch,

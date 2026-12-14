@@ -68,7 +68,14 @@ async function extractPdf(bytes: Uint8Array): Promise<Section[]> {
 
 async function extractDocx(bytes: Uint8Array): Promise<Section[]> {
   try {
-    const { value } = await mammoth.convertToHtml({ buffer: Buffer.from(bytes) });
+    // Imagens são descartadas: o padrão do mammoth embute cada uma como data URI no HTML.
+    const dropImages = (() => Promise.resolve([])) as unknown as NonNullable<
+      Parameters<typeof mammoth.convertToHtml>[1]
+    >["convertImage"];
+    const { value } = await mammoth.convertToHtml(
+      { buffer: Buffer.from(bytes) },
+      { convertImage: dropImages },
+    );
     return htmlToSections(value, null);
   } catch {
     throw new ExtractError("arquivo_corrompido");
@@ -76,10 +83,19 @@ async function extractDocx(bytes: Uint8Array): Promise<Section[]> {
 }
 
 function extractPlain(bytes: Uint8Array, kind: "txt" | "md"): Section[] {
-  const raw = new TextDecoder("utf-8").decode(bytes).replace(/^﻿/, "");
+  const raw = decodeText(bytes).replace(/^﻿/, "");
   if (raw.includes("\u0000")) throw new ExtractError("arquivo_corrompido");
   const text = raw.replace(/\r\n?/g, "\n");
   return kind === "txt" ? [{ title: null, page: null, text: text.trim() }] : markdownSections(text);
+}
+
+/** UTF-8 estrito; se os bytes não forem UTF-8 válido, cai para windows-1252 (sem U+FFFD). */
+function decodeText(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
 }
 
 function markdownSections(text: string): Section[] {

@@ -24,9 +24,12 @@ export type EmbeddingErrorCode = "dimensao_errada" | "indisponivel" | "sem_supor
 export class EmbeddingError extends Error {
   override name = "EmbeddingError";
   readonly code: EmbeddingErrorCode;
-  constructor(code: EmbeddingErrorCode, message: string) {
+  /** Status HTTP da resposta do serviço, quando houve (nunca o corpo nem a chave). */
+  readonly statusCode?: number;
+  constructor(code: EmbeddingErrorCode, message: string, statusCode?: number) {
     super(message);
     this.code = code;
+    if (statusCode !== undefined) this.statusCode = statusCode;
   }
 }
 
@@ -160,7 +163,12 @@ export function createEmbedder(
         } catch (err) {
           // Detalhes do erro (podem ecoar a chave) ficam de fora da mensagem.
           if (err instanceof EmbeddingError) throw err;
-          throw new EmbeddingError("indisponivel", MESSAGES.indisponivel);
+          const status = (err as { statusCode?: unknown } | null)?.statusCode;
+          throw new EmbeddingError(
+            "indisponivel",
+            MESSAGES.indisponivel,
+            typeof status === "number" ? status : undefined,
+          );
         }
         if (embeddings.length !== batch.length) {
           throw new EmbeddingError("indisponivel", MESSAGES.indisponivel);

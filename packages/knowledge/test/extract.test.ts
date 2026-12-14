@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { Document, ImageRun, Packer, Paragraph } from "docx";
 import { describe, expect, it } from "vitest";
 import { ExtractError, extractText, htmlToSections } from "../src/index.ts";
 
@@ -108,6 +109,45 @@ describe("extractText", () => {
       }),
     );
     expect(code).toBe("sem_texto");
+  });
+
+  it("TXT em windows-1252 (não UTF-8) é decodificado sem U+FFFD", async () => {
+    // "Atenção: preço R$ 5" em windows-1252
+    const bytes = new Uint8Array([
+      0x41, 0x74, 0x65, 0x6e, 0xe7, 0xe3, 0x6f, 0x3a, 0x20, 0x70, 0x72, 0x65, 0xe7, 0x6f,
+    ]);
+    const sections = await extractText({ bytes, mediaType: "text/plain", filename: "a.txt" });
+    expect(sections[0]?.text).toBe("Atenção: preço");
+    expect(sections[0]?.text).not.toContain("\uFFFD");
+  });
+
+  it("DOCX com imagem não leva a imagem (data URI) para o texto", async () => {
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const doc = new Document({
+      sections: [
+        {
+          children: [
+            new Paragraph("Texto antes."),
+            new Paragraph({
+              children: [
+                new ImageRun({ type: "png", data: png, transformation: { width: 10, height: 10 } }),
+              ],
+            }),
+            new Paragraph("Texto depois."),
+          ],
+        },
+      ],
+    });
+    const bytes = new Uint8Array(await Packer.toBuffer(doc));
+    const sections = await extractText({ bytes, mediaType: DOCX, filename: "i.docx" });
+    const text = sections.map((s) => s.text).join("\n");
+    expect(text).toContain("Texto antes.");
+    expect(text).toContain("Texto depois.");
+    expect(text).not.toContain("base64");
+    expect(text.length).toBeLessThan(100);
   });
 
   it("tipo estranho ou .exe lança tipo_nao_suportado", async () => {

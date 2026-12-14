@@ -247,7 +247,9 @@ export function createGuardedFetch(
     try {
       return await undiciFetch(url, {
         ...(init as Parameters<typeof undiciFetch>[1]),
-        redirect: "error",
+        // `manual` só para quem segue o redirecionamento por conta própria (cada salto volta
+        // por este fetch e é conferido de novo); o padrão continua recusando.
+        redirect: init?.redirect === "manual" ? "manual" : "error",
         dispatcher,
       });
     } catch (err) {
