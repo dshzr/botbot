@@ -19,17 +19,28 @@ export {
   type ProviderRecord,
 } from "./providers/types.ts";
 export { CLOSE_TOOL, HANDOFF_TOOL } from "./turn/builtin-tools.ts";
-export { buildSystemText, toModelMessages } from "./turn/context.ts";
+export {
+  buildSystemText,
+  decodeImageDataUrl,
+  MAX_IMAGE_BYTES,
+  toModelMessages,
+} from "./turn/context.ts";
 export { estimateTextTokens, estimateTokens, trimHistory } from "./turn/history-budget.ts";
 export { RULES_TEXT } from "./turn/rules.ts";
 export {
+  DEFAULT_ATTEMPT_TIMEOUT_MS,
+  DEFAULT_TOOL_TIMEOUT_MS,
+  EMPTY_REPLY_REASON,
+  guardedDownload,
   MAX_TOOL_STEPS,
   MODEL_FAILURE_REASON,
   RETRY_WAITS_MS,
   type RunTurnOptions,
   runTurn,
+  STEP_LIMIT_REASON,
   sanitizeError,
   scrubSecrets,
+  TurnTimeoutError,
 } from "./turn/run-turn.ts";
 export type {
   BotTool,
