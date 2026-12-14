@@ -11,6 +11,12 @@ export {
 export { extractText } from "./extract.ts";
 export { htmlToSections } from "./html.ts";
 export {
+  DEFAULT_MIN_SCORE,
+  DEFAULT_SEARCH_LIMIT,
+  type SearchHit,
+  searchKnowledge,
+} from "./search.ts";
+export {
   type Chunk,
   ExtractError,
   type ExtractErrorCode,

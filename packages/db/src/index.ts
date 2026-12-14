@@ -9,6 +9,7 @@ export {
   type AttendantPatch,
   type FaqEntryPatch,
   type FaqPatch,
+  type HybridSearchInput,
   type KnowledgeSourcePatch,
   type NewFaq,
   type NewFaqEntry,
@@ -16,6 +17,7 @@ export {
   type NewKnowledgeSource,
   ParentGoneError,
   type Scoped,
+  type SearchHit,
   scoped,
   type WorkspacePatch,
 } from "./scoped.ts";

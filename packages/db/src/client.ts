@@ -14,4 +14,7 @@ export function createDb(url: string) {
  * O que `scoped` usa do banco: vale tanto o `Db` quanto a transação de `db.transaction`,
  * para que várias operações por workspace rodem numa transação só.
  */
-export type DbExecutor = Pick<Db, "select" | "insert" | "update" | "delete" | "transaction">;
+export type DbExecutor = Pick<
+  Db,
+  "select" | "insert" | "update" | "delete" | "transaction" | "execute"
+>;

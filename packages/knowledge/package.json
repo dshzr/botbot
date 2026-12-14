@@ -20,6 +20,7 @@
     "@ai-sdk/openai": "^4.0.134",
     "@ai-sdk/openai-compatible": "^3.0.105",
     "@botbot/agent": "workspace:*",
+    "@botbot/db": "workspace:*",
     "ai": "^7.1.5",
     "cheerio": "1.2.0",
     "mammoth": "1.13.1",

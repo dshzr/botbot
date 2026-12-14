@@ -233,6 +233,9 @@ importers:
       '@botbot/agent':
         specifier: workspace:*
         version: link:../agent
+      '@botbot/db':
+        specifier: workspace:*
+        version: link:../db
       ai:
         specifier: ^7.1.5
         version: 7.1.5(zod@4.6.7)

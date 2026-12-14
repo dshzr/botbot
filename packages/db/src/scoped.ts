@@ -31,6 +31,30 @@ export type NewKnowledgeChunk = Omit<
   Managed | "faqId" | "sourceId" | "entryId" | "ord" | "tsv"
 >;
 
+/** Trecho devolvido pela busca híbrida; `score` é a soma do ranking recíproco (k = 60). */
+export type SearchHit = {
+  chunkId: string;
+  faqId: string;
+  text: string;
+  title: string | null;
+  page: number | null;
+  /** Título da fonte (arquivo ou página); `null` em entradas manuais (o `title` já é a pergunta). */
+  sourceTitle: string | null;
+  score: number;
+};
+
+export type HybridSearchInput = {
+  faqIds: string[];
+  embedding: number[];
+  embeddingModel: string;
+  text: string;
+  limit: number;
+};
+
+/** Candidatos por lado (vetorial e textual) antes de combinar. */
+const SEARCH_CANDIDATES = 20;
+const RRF_K = 60;
+
 /** A fonte ou entrada não existe mais (apagada enquanto era indexada) neste workspace. */
 export class ParentGoneError extends Error {
   override name = "ParentGoneError";
@@ -90,6 +114,15 @@ export function scoped(db: DbExecutor, workspaceId: string) {
       .from(faqs)
       .where(and(eq(faqs.id, id), eq(faqs.workspaceId, workspaceId)));
     return row !== undefined;
+  };
+
+  const ownedFaqIds = async (ids: string[]) => {
+    if (ids.length === 0) return [];
+    const rows = await db
+      .select({ id: faqs.id })
+      .from(faqs)
+      .where(and(inArray(faqs.id, ids), eq(faqs.workspaceId, workspaceId)));
+    return rows.map((r) => r.id);
   };
 
   return {
@@ -417,6 +450,75 @@ export function scoped(db: DbExecutor, workspaceId: string) {
             and(eq(knowledgeChunks.faqId, faqId), eq(knowledgeChunks.workspaceId, workspaceId)),
           );
         return row?.n ?? 0;
+      },
+    },
+
+    knowledge: {
+      /**
+       * Busca híbrida: 20 melhores por cosseno (só `embedding_model` igual ao pedido; HNSW) e 20
+       * pela busca textual em português, combinados por ranking recíproco. FAQs de outro
+       * workspace são descartados por `ownedIds`, e toda consulta leva `workspace_id`.
+       * `hnsw.iterative_scan` já é `strict_order` por padrão no pgvector instalado (1.0.0), então
+       * o filtro não deixa a parte vetorial com menos de 20 linhas quando existem.
+       */
+      hybridSearch: async (input: HybridSearchInput): Promise<SearchHit[]> => {
+        const faqIds = await ownedFaqIds(input.faqIds);
+        if (faqIds.length === 0 || input.limit <= 0) return [];
+        const ids = sql.join(
+          faqIds.map((id) => sql`${id}::uuid`),
+          sql`, `,
+        );
+        const vector = JSON.stringify(input.embedding);
+        const rows = await db.execute<{
+          chunk_id: string;
+          faq_id: string;
+          text: string;
+          title: string | null;
+          page: number | null;
+          source_title: string | null;
+          score: number;
+        }>(sql`
+          with vec as (
+            select id, row_number() over (order by embedding <=> ${vector}::vector) as pos
+            from knowledge_chunks
+            where workspace_id = ${workspaceId}::uuid
+              and faq_id in (${ids})
+              and embedding_model = ${input.embeddingModel}
+              and embedding is not null
+            order by embedding <=> ${vector}::vector
+            limit ${SEARCH_CANDIDATES}
+          ),
+          txt as (
+            select id, row_number() over (order by ts_rank_cd(tsv, q) desc, id) as pos
+            from knowledge_chunks, websearch_to_tsquery('portuguese', ${input.text}) q
+            where workspace_id = ${workspaceId}::uuid
+              and faq_id in (${ids})
+              and tsv @@ q
+            order by ts_rank_cd(tsv, q) desc, id
+            limit ${SEARCH_CANDIDATES}
+          ),
+          fused as (
+            select coalesce(vec.id, txt.id) as id,
+              coalesce(1.0 / (${RRF_K} + vec.pos), 0) + coalesce(1.0 / (${RRF_K} + txt.pos), 0) as score
+            from vec full outer join txt on vec.id = txt.id
+          )
+          select c.id as chunk_id, c.faq_id, c.text, c.title, c.page,
+            s.title as source_title, fused.score::float8 as score
+          from fused
+          join knowledge_chunks c on c.id = fused.id and c.workspace_id = ${workspaceId}::uuid
+          left join knowledge_sources s on s.id = c.source_id
+          order by fused.score desc, c.id
+          limit ${input.limit}
+        `);
+        return Array.from(rows, (r) => ({
+          chunkId: r.chunk_id,
+          faqId: r.faq_id,
+          text: r.text,
+          title: r.title,
+          page: r.page,
+          sourceTitle: r.source_title,
+          score: Number(r.score),
+        }));
       },
     },
 
