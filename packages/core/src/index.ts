@@ -1,5 +1,11 @@
 export const VERSION = "0.1.0";
 export {
+  type AttendantConfig,
+  AttendantConfigSchema,
+  defaultAttendantConfig,
+  UNKNOWN_ANSWER_MESSAGE,
+} from "./attendant-config";
+export {
   decryptSecret,
   encryptSecret,
   last4,
