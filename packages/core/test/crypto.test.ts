@@ -33,15 +33,18 @@ describe("encryptSecret/decryptSecret", () => {
   it("não contém o texto claro", () => {
     expect(encryptSecret("sk-segredo-longo", K)).not.toContain("sk-segredo");
   });
-  it("blob adulterado falha", () => {
-    const b = encryptSecret("x", K);
-    const bad = `${b.slice(0, -2)}AA`;
-    expect(() => decryptSecret(bad, K)).toThrow();
-  });
-  it("tag adulterada falha", () => {
-    const p = encryptSecret("abc", K).split(".");
-    p[3] = Buffer.alloc(16).toString("base64url");
-    expect(() => decryptSecret(p.join("."), K)).toThrow();
+  it.each([
+    ["ciphertext", 4],
+    ["tag", 3],
+    ["IV", 2],
+  ])("bit invertido em %s falha", (_nome, idx) => {
+    for (let i = 0; i < 50; i++) {
+      const p = encryptSecret("x", K).split(".");
+      const buf = Buffer.from(p[idx] as string, "base64url");
+      buf[0] = (buf[0] as number) ^ 1;
+      p[idx] = buf.toString("base64url");
+      expect(() => decryptSecret(p.join("."), K)).toThrow();
+    }
   });
   it("lê com a chave anterior após rotação", () => {
     const b = encryptSecret("x", K_OLD);
