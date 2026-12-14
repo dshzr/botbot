@@ -18,6 +18,8 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     BOTBOT_MASTER_KEY: randomBytes(32).toString("base64"),
     API_URL: "http://localhost:3001",
     WEB_URL,
+    TRUST_PROXY: false,
+    LOGIN_RATE_LIMIT: 100,
     ...overrides,
   };
 }
@@ -42,7 +44,12 @@ export function useTestServer(overrides: Partial<Env> = {}) {
 
   beforeAll(async () => {
     const env = testEnv(overrides);
-    app = buildServer({ db: t.db(), keys: loadMasterKeys(env), env, logStream: logs });
+    app = buildServer({
+      db: t.db(),
+      keys: loadMasterKeys({ BOTBOT_MASTER_KEY: env.BOTBOT_MASTER_KEY }),
+      env,
+      logStream: logs,
+    });
     await app.ready();
   });
 

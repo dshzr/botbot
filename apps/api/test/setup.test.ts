@@ -8,7 +8,7 @@ describe("setup do dono", () => {
   it("GET /api/setup antes do cadastro → needsOwner: true", async () => {
     const res = await s.app().inject({ method: "GET", url: "/api/setup" });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ needsOwner: true });
+    expect(res.json()).toEqual({ needsOwner: true, needsToken: false });
   });
 
   it("POST /api/setup com corpo inválido → 400", async () => {
@@ -43,7 +43,7 @@ describe("setup do dono", () => {
 
   it("GET /api/setup depois do cadastro → needsOwner: false", async () => {
     const res = await s.app().inject({ method: "GET", url: "/api/setup" });
-    expect(res.json()).toEqual({ needsOwner: false });
+    expect(res.json()).toEqual({ needsOwner: false, needsToken: false });
   });
 
   it("segundo POST /api/setup → 403 owner_exists", async () => {
@@ -86,6 +86,14 @@ describe("login e sessão", () => {
   it("rota /api desconhecida sem cookie → 401 (não vaza o que existe)", async () => {
     const res = await s.app().inject({ method: "GET", url: "/api/qualquer-coisa" });
     expect(res.statusCode).toBe(401);
+  });
+
+  it("caminho com %XX não escapa da sessão (/%61pi/me, /%61%70%69/me) → 401", async () => {
+    for (const url of ["/%61pi/me", "/%61%70%69/me", "/api/%6de"]) {
+      const res = await s.app().inject({ method: "GET", url });
+      expect(res.statusCode, url).toBe(401);
+      expect(res.body, url).not.toContain(owner.email);
+    }
   });
 
   it("login com a senha certa devolve cookie httpOnly e /api/me responde", async () => {

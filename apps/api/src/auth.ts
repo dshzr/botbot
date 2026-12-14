@@ -24,10 +24,19 @@ export function createAuth(deps: { db: Db; env: Env; log: FastifyBaseLogger }) {
     emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 8 },
     trustedOrigins: [env.WEB_URL],
     telemetry: { enabled: false },
+    // Ligado em todos os ambientes; o IP vem de `x-forwarded-for`, que routes/auth.ts sempre
+    // reescreve com `request.ip` (o valor do cliente é descartado).
+    rateLimit: {
+      enabled: true,
+      window: 60,
+      max: 100,
+      customRules: { "/sign-in/email": { window: 60, max: env.LOGIN_RATE_LIMIT } },
+    },
     advanced: {
       useSecureCookies: env.NODE_ENV === "production",
       defaultCookieAttributes: { httpOnly: true, sameSite: "lax" },
       database: { generateId: () => newId() },
+      ipAddress: { ipAddressHeaders: ["x-forwarded-for"] },
     },
     logger: {
       // Só a mensagem e erros: os argumentos extras podem trazer dados do usuário.

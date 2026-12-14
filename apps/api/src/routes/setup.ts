@@ -1,7 +1,9 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { Db } from "@botbot/db";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Auth } from "../auth.ts";
+import type { Env } from "../env.ts";
 import { createOwner, OwnerExistsError, ownerExists } from "../services/bootstrap.ts";
 
 const SetupBody = z.object({
@@ -11,14 +13,32 @@ const SetupBody = z.object({
   workspaceName: z.string().trim().min(1).max(200),
 });
 
-/** Cadastro único do dono. Depois que existe um usuário, só 403. */
-export async function setupRoutes(app: FastifyInstance, opts: { db: Db; auth: Auth }) {
-  const { db, auth } = opts;
-  const config = { public: true };
+/** Compara em tempo constante (hash SHA-256 dos dois lados, mesmo tamanho). */
+function tokenMatches(given: unknown, expected: string): boolean {
+  if (typeof given !== "string") return false;
+  const a = createHash("sha256").update(given).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
 
-  app.get("/api/setup", { config }, async () => ({ needsOwner: !(await ownerExists(db)) }));
+/**
+ * Cadastro único do dono. Com `SETUP_TOKEN` definido (obrigatório em produção), o POST exige
+ * o header `x-setup-token`. Depois que existe um usuário, só 403.
+ */
+export async function setupRoutes(app: FastifyInstance, opts: { db: Db; auth: Auth; env: Env }) {
+  const { db, auth, env } = opts;
+  const config = { public: true };
+  const setupToken = env.SETUP_TOKEN;
+
+  app.get("/api/setup", { config }, async () => {
+    const needsOwner = !(await ownerExists(db));
+    return { needsOwner, needsToken: needsOwner && setupToken !== undefined };
+  });
 
   app.post("/api/setup", { config }, async (request, reply) => {
+    if (setupToken !== undefined && !tokenMatches(request.headers["x-setup-token"], setupToken)) {
+      return reply.code(403).send({ error: "invalid_setup_token" });
+    }
     if (await ownerExists(db)) return reply.code(403).send({ error: "owner_exists" });
     const parsed = SetupBody.safeParse(request.body);
     if (!parsed.success) {

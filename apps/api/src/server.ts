@@ -2,7 +2,11 @@ import type { Writable } from "node:stream";
 import type { MasterKeys } from "@botbot/core";
 import type { Db } from "@botbot/db";
 import cors from "@fastify/cors";
-import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyServerOptions,
+} from "fastify";
 import { createAuth } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { createLogger } from "./logger.ts";
@@ -22,9 +26,22 @@ export type ServerDeps = {
 /** Monta o servidor sem ler `process.env`: tudo chega por `deps`. */
 export function buildServer(deps: ServerDeps): FastifyInstance {
   const { db, env } = deps;
-  const logger: FastifyBaseLogger = createLogger(env, deps.logStream);
-  const app = Fastify({ loggerInstance: logger });
+  // Desligado por padrão: `request.ip` é o IP da conexão (ver TRUST_PROXY em env.ts).
+  const hops = env.TRUST_PROXY;
+  const trustProxy: FastifyServerOptions["trustProxy"] =
+    typeof hops === "number" ? (_addr: string, i: number) => i < hops : hops;
+  const app = Fastify({ loggerInstance: createLogger(env, deps.logStream), trustProxy });
   const auth = createAuth({ db, env, log: app.log });
+
+  // 5xx: resposta genérica; o erro vai para o log pelo serializer seguro (sem SQL/parâmetros).
+  app.setErrorHandler((err: FastifyError, request, reply) => {
+    const status = typeof err.statusCode === "number" ? err.statusCode : 500;
+    if (status < 500) {
+      return reply.code(status).send({ error: err.code ?? "bad_request", message: err.message });
+    }
+    request.log.error({ err }, "request failed");
+    return reply.code(500).send({ error: "internal_error" });
+  });
 
   app.register(cors, {
     origin: [env.WEB_URL],
@@ -33,7 +50,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   });
   app.register(sessionPlugin, { auth, db });
   app.register(authRoutes, { auth, env });
-  app.register(setupRoutes, { db, auth });
+  app.register(setupRoutes, { db, auth, env });
   app.register(meRoutes);
 
   return app;
