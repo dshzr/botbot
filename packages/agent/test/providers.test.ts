@@ -1,10 +1,13 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { generateText, streamText, tool } from "ai";
+import { fetch as undiciFetch } from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   assertSafeBaseUrl,
+  createGuardedDispatcher,
+  createGuardedFetch,
   createProvider,
   isBlockedAddress,
   isProviderKindAllowed,
@@ -390,5 +393,72 @@ describe("baseUrl: link-local e metadados bloqueados", () => {
     await expect(generateText({ model: m, prompt: "oi", maxRetries: 0 })).rejects.toThrow(
       /base_url_not_allowed/,
     );
+  });
+});
+
+describe("metadados extras, 0.0.0.0/8 e ::", () => {
+  it("bloqueia Alibaba, Oracle, 0/8 e :: (inclusive mapeados); vizinhos e ::1 passam", () => {
+    for (const a of [
+      "100.100.100.200",
+      "192.0.0.192",
+      "0.0.0.0",
+      "0.1.2.3",
+      "::",
+      "::ffff:100.100.100.200",
+      "::ffff:192.0.0.192",
+      "::ffff:0.0.0.0",
+      "64:ff9b::6464:64c8",
+    ]) {
+      expect(isBlockedAddress(a), a).toBe(true);
+    }
+    for (const a of ["::1", "100.100.100.201", "100.64.0.1", "192.0.0.191", "1.0.0.1"]) {
+      expect(isBlockedAddress(a), a).toBe(false);
+    }
+  });
+});
+
+describe("dispatcher protegido (DNS rebinding)", () => {
+  it("lookup muda entre a pré-checagem e a conexão → conexão recusada", async () => {
+    let calls = 0;
+    const lookup = async () => {
+      calls++;
+      return [{ address: calls === 1 ? "93.184.216.34" : "169.254.169.254" }];
+    };
+    const f = createGuardedFetch({ lookup });
+    await expect(f("http://rebind.test/v1/models")).rejects.toBeInstanceOf(UnsafeBaseUrlError);
+    expect(calls).toBe(2);
+  });
+
+  it("conecta só no endereço conferido pelo lookup", async () => {
+    handler = json({ data: [] });
+    const port = new URL(base).port;
+    const f = createGuardedFetch({ lookup: async () => [{ address: "127.0.0.1" }] });
+    const res = await f(`http://local.test:${port}/v1/models`);
+    expect(res.status).toBe(200);
+    expect(seen[0]?.headers.host).toBe(`local.test:${port}`);
+  });
+
+  it("qualquer endereço bloqueado na resposta do DNS recusa a conexão", async () => {
+    const dispatcher = createGuardedDispatcher({
+      lookup: async () => [{ address: "127.0.0.1" }, { address: "fe80::1" }],
+    });
+    const port = new URL(base).port;
+    const err = await undiciFetch(`http://misto.test:${port}/`, { dispatcher }).catch((e) => e);
+    expect(err.cause).toBeInstanceOf(UnsafeBaseUrlError);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("IP literal bloqueado e nome de metadados são recusados no próprio dispatcher", async () => {
+    const dispatcher = createGuardedDispatcher({ lookup: async () => [{ address: "127.0.0.1" }] });
+    for (const url of [
+      "http://169.254.169.254/latest",
+      "http://100.100.100.200/",
+      "http://[::ffff:192.0.0.192]/",
+      "http://0.0.0.0/",
+      "http://metadata.google.internal/",
+    ]) {
+      const err = await undiciFetch(url, { dispatcher }).catch((e) => e);
+      expect(err.cause, url).toBeInstanceOf(UnsafeBaseUrlError);
+    }
   });
 });

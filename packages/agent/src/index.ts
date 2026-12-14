@@ -2,6 +2,9 @@ export { MAX_RESPONSE_BYTES, redactSecret } from "./providers/http.ts";
 export { createProvider, isProviderKindAllowed } from "./providers/registry.ts";
 export {
   assertSafeBaseUrl,
+  createGuardedDispatcher,
+  createGuardedFetch,
+  guardedFetch,
   isBlockedAddress,
   type LookupAll,
   UnsafeBaseUrlError,

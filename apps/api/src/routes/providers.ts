@@ -23,7 +23,10 @@ const HttpUrl = z
   .url({ protocol: /^https?$/ })
   .max(2000)
   .refine((raw) => !/[?#]/.test(raw), "sem query nem fragmento")
+  // O Zod 4 roda as checagens mesmo depois de `z.url()` falhar: sem `canParse`, `new URL`
+  // lançaria e viraria 500.
   .refine((raw) => {
+    if (!URL.canParse(raw)) return false;
     const u = new URL(raw);
     return u.username === "" && u.password === "" && !raw.includes("@");
   }, "sem usuário/senha")

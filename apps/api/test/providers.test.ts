@@ -360,6 +360,41 @@ describe("baseUrl: troca exige chave, endereços bloqueados e cache", () => {
     }
   });
 
+  it("baseUrl que não é URL → 400 invalid_body (POST e PATCH), não 500", async () => {
+    for (const baseUrl of ["nao-e-url", "http://", "://x"]) {
+      const post = await req({
+        method: "POST",
+        url: "/api/providers",
+        payload: { kind: "openai_compatible", name: "x", baseUrl },
+      });
+      expect(post.statusCode, baseUrl).toBe(400);
+      expect(post.json().error, baseUrl).toBe("invalid_body");
+      const patch = await req({
+        method: "PATCH",
+        url: `/api/providers/${id}`,
+        payload: { baseUrl, secret: SECRET },
+      });
+      expect(patch.statusCode, baseUrl).toBe(400);
+      expect(patch.json().error, baseUrl).toBe("invalid_body");
+    }
+  });
+
+  it("metadados Alibaba/Oracle e 0.0.0.0 → 400 base_url_not_allowed", async () => {
+    for (const baseUrl of [
+      "http://100.100.100.200/v1",
+      "http://192.0.0.192/v1",
+      "http://0.0.0.0:11434/v1",
+    ]) {
+      const res = await req({
+        method: "POST",
+        url: "/api/providers",
+        payload: { kind: "openai_compatible", name: "x", baseUrl },
+      });
+      expect(res.statusCode, baseUrl).toBe(400);
+      expect(res.json()).toEqual({ error: "base_url_not_allowed" });
+    }
+  });
+
   it("JSON malformado → 400 invalid_json sem ecoar o corpo", async () => {
     const res = await req({
       method: "POST",

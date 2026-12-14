@@ -1,4 +1,7 @@
-import { assertSafeBaseUrl, UnsafeBaseUrlError } from "./ssrf.ts";
+import { guardedFetch, UnsafeBaseUrlError } from "./ssrf.ts";
+
+export { guardedFetch };
+
 import type { ModelInfo, ModelProvider, ProviderRecord } from "./types.ts";
 
 const TIMEOUT_MS = 15_000;
@@ -18,22 +21,6 @@ export function redactSecret(text: string, secret: string | null | undefined): s
   }
   return out;
 }
-
-function urlOf(input: Parameters<typeof fetch>[0]): string {
-  if (typeof input === "string") return input;
-  if (input instanceof URL) return input.href;
-  return input.url;
-}
-
-/**
- * `fetch` usado sempre que a chave é enviada (listagem e provedores do AI SDK): confere o host
- * (`assertSafeBaseUrl`: link-local e metadados de nuvem bloqueados) e nunca segue
- * redirecionamento, então a chave só vai para o host configurado.
- */
-export const guardedFetch: typeof fetch = async (input, init) => {
-  await assertSafeBaseUrl(urlOf(input));
-  return fetch(input, { ...init, redirect: "error" });
-};
 
 /** Junta a base (sem `/` final) com o caminho. */
 export function joinUrl(base: string, path: string): string {

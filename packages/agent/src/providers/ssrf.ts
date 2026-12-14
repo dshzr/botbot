@@ -1,13 +1,16 @@
 import { lookup as dnsLookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
+import { Agent, buildConnector, type Dispatcher, fetch as undiciFetch } from "undici";
 
 /**
  * Proteção mínima do `baseUrl` (definido só pelo dono autenticado): bloqueia link-local e os
  * endereços de metadados de nuvem. Rede privada e loopback continuam PERMITIDOS (Ollama na
  * rede do Docker e no Mac em dev).
  *
- * Limitação conhecida: a checagem resolve o DNS antes do `fetch`, que resolve de novo; o
- * travamento do IP (contra DNS rebinding) fica para a proteção SSRF compartilhada do Plano 6.
+ * Contra DNS rebinding, a conexão passa por um `Agent` do undici cujo `connect.lookup` resolve
+ * o host, recusa se QUALQUER endereço for bloqueado e conecta só nos endereços conferidos
+ * (`createGuardedDispatcher`). `assertSafeBaseUrl` fica como pré-checagem para erros claros
+ * (400 no cadastro). Reutilizável pela ferramenta HTTP do Plano 6.
  */
 
 export class UnsafeBaseUrlError extends Error {
@@ -21,7 +24,17 @@ export type LookupAll = (host: string) => Promise<{ address: string }[]>;
 
 const defaultLookup: LookupAll = (host) => dnsLookup(host, { all: true, verbatim: true });
 
+/** Nomes de metadados (GCP). Nomes que só resolvem para link-local já caem na resolução. */
 const BLOCKED_NAMES = new Set(["metadata.google.internal", "metadata"]);
+
+/** Metadados fora de 169.254/16: Alibaba Cloud e Oracle Cloud. */
+const BLOCKED_V4 = new Set(["100.100.100.200", "192.0.0.192"]);
+
+const normalizeHost = (host: string) =>
+  host
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
 
 function parseV4(a: string): number[] | null {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
@@ -54,20 +67,27 @@ function parseV6(a: string): number[] | null {
   return nums.length === 8 && nums.every((n) => !Number.isNaN(n)) ? nums : null;
 }
 
-const isLinkLocalV4 = (v4: number[]) => v4[0] === 169 && v4[1] === 254;
+/** 169.254/16 (link-local e metadados), 0/8 ("esta rede") e os metadados de BLOCKED_V4. */
+const isBlockedV4 = (v4: number[]) =>
+  (v4[0] === 169 && v4[1] === 254) || v4[0] === 0 || BLOCKED_V4.has(v4.join("."));
 
-/** Link-local (v4/v6), metadados da AWS em IPv6 e formas IPv4 mapeadas/compatíveis/NAT64. */
+/**
+ * Link-local (v4/v6), 0.0.0.0/8, `::` (não especificado), metadados de nuvem (AWS IPv6,
+ * Alibaba, Oracle) e formas IPv4 mapeadas/compatíveis/NAT64. Privado e loopback passam.
+ */
 export function isBlockedAddress(address: string): boolean {
-  const a = address.toLowerCase().replace(/^\[|\]$/g, "");
+  const a = normalizeHost(address);
   const v4 = parseV4(a);
-  if (v4) return isLinkLocalV4(v4);
+  if (v4) return isBlockedV4(v4);
   const g = parseV6(a);
   if (!g) return false;
   const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = g;
-  const embedded = [g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff];
+  if (g.every((n) => n === 0)) return true; // ::
   const zeros5 = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
-  if (zeros5 && (g5 === 0xffff || g5 === 0) && isLinkLocalV4(embedded)) return true; // ::ffff:a.b.c.d e ::a.b.c.d
-  if (g0 === 0x64 && g1 === 0xff9b && isLinkLocalV4(embedded)) return true; // NAT64
+  if (zeros5 && g5 === 0 && g6 === 0 && g7 === 1) return false; // ::1 (loopback)
+  const embedded = [g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff];
+  if (zeros5 && (g5 === 0xffff || g5 === 0) && isBlockedV4(embedded)) return true; // ::ffff:a.b.c.d e ::a.b.c.d
+  if (g0 === 0x64 && g1 === 0xff9b && isBlockedV4(embedded)) return true; // NAT64
   if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10
   // fd00:ec2::254 (metadados da AWS em IPv6)
   return g0 === 0xfd00 && g1 === 0xec2 && !g2 && !g3 && !g4 && !g5 && !g6 && g7 === 0x254;
@@ -84,10 +104,7 @@ export async function assertSafeBaseUrl(
 ): Promise<void> {
   let host: string;
   try {
-    host = new URL(url).hostname
-      .toLowerCase()
-      .replace(/^\[|\]$/g, "")
-      .replace(/\.$/, "");
+    host = normalizeHost(new URL(url).hostname);
   } catch {
     throw new UnsafeBaseUrlError();
   }
@@ -105,3 +122,77 @@ export async function assertSafeBaseUrl(
   }
   if (addresses.some((a) => isBlockedAddress(a.address))) throw new UnsafeBaseUrlError();
 }
+
+/** `lookup` do `net.connect`: resolve, recusa se algum endereço for bloqueado, devolve só os conferidos. */
+function guardedLookup(lookup: LookupAll): LookupFunction {
+  return (hostname, options, callback) => {
+    const cb = callback as (err: Error | null, address: unknown, family?: number) => void;
+    const host = normalizeHost(hostname);
+    if (BLOCKED_NAMES.has(host)) return cb(new UnsafeBaseUrlError(), "");
+    lookup(host).then(
+      (found) => {
+        const addresses = found.map((a) => ({ address: a.address, family: isIP(a.address) }));
+        if (addresses.length === 0) return cb(new Error("ENOTFOUND"), "");
+        if (addresses.some((a) => a.family === 0 || isBlockedAddress(a.address))) {
+          return cb(new UnsafeBaseUrlError(), "");
+        }
+        const first = addresses[0] as { address: string; family: number };
+        if (options.all) return cb(null, addresses);
+        return cb(null, first.address, first.family);
+      },
+      (err: unknown) => cb(err instanceof Error ? err : new Error(String(err)), ""),
+    );
+  };
+}
+
+/**
+ * Dispatcher do undici que só conecta em endereços conferidos: IP literal e nome de metadados
+ * são checados aqui (o `net.connect` não chama `lookup` para IP literal); nomes passam pelo
+ * `guardedLookup` na própria conexão, sem segunda resolução.
+ */
+export function createGuardedDispatcher(opts: { lookup?: LookupAll } = {}): Dispatcher {
+  const base = buildConnector({ lookup: guardedLookup(opts.lookup ?? defaultLookup) });
+  return new Agent({
+    connect: (options, callback) => {
+      const host = normalizeHost(options.hostname);
+      if (BLOCKED_NAMES.has(host) || (isIP(host) !== 0 && isBlockedAddress(host))) {
+        return callback(new UnsafeBaseUrlError(), null);
+      }
+      return base(options, callback);
+    },
+  });
+}
+
+function findUnsafe(err: unknown): UnsafeBaseUrlError | null {
+  for (let e: unknown = err, i = 0; e && i < 5; e = (e as { cause?: unknown }).cause, i++) {
+    if (e instanceof UnsafeBaseUrlError) return e;
+  }
+  return null;
+}
+
+/**
+ * `fetch` para tudo que leva a chave (listagem e provedores do AI SDK): pré-checa o host,
+ * conecta pelo dispatcher protegido e nunca segue redirecionamento.
+ *
+ * TODO(Task 7): limitar o tamanho das respostas também aqui sem quebrar o streaming do chat;
+ * por enquanto só as listagens (`getJson`) têm limite.
+ */
+export function createGuardedFetch(opts: { lookup?: LookupAll } = {}): typeof fetch {
+  const dispatcher = createGuardedDispatcher(opts);
+  const guarded = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    await assertSafeBaseUrl(url, opts.lookup ? { lookup: opts.lookup } : {});
+    try {
+      return await undiciFetch(url, {
+        ...(init as Parameters<typeof undiciFetch>[1]),
+        redirect: "error",
+        dispatcher,
+      });
+    } catch (err) {
+      throw findUnsafe(err) ?? err;
+    }
+  };
+  return guarded as unknown as typeof fetch;
+}
+
+export const guardedFetch: typeof fetch = createGuardedFetch();
