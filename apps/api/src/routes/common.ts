@@ -18,3 +18,6 @@ export function issuesOf(err: z.ZodError, prefix: string[] = []): Issue[] {
 
 export const invalidBody = (reply: FastifyReply, issues: Issue[]) =>
   reply.code(400).send({ error: "invalid_body", issues });
+
+export const queueUnavailable = (reply: FastifyReply) =>
+  reply.code(503).send({ error: "fila_indisponivel" });

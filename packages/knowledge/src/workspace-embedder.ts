@@ -15,10 +15,13 @@ export type WorkspaceEmbedderDeps = {
 export async function workspaceEmbedder(
   deps: WorkspaceEmbedderDeps,
   workspaceId: string,
+  /** Alvo ainda não gravado (teste antes de trocar a configuração); omitido = o configurado. */
+  candidate?: { providerId: string | null; model: string },
 ): Promise<Embedder> {
   const s = scoped(deps.db, workspaceId);
   const ws = await s.workspace.get();
-  const model = ws?.embeddingModel ?? "bge-m3";
+  const model = candidate?.model ?? ws?.embeddingModel ?? "bge-m3";
+  const providerId = candidate ? candidate.providerId : (ws?.embeddingProviderId ?? null);
   const opts = { nodeEnv: deps.nodeEnv, ollamaUrl: deps.ollamaUrl };
   if (deps.embeddingsFake) {
     return createEmbedder(
@@ -30,7 +33,7 @@ export async function workspaceEmbedder(
       opts,
     );
   }
-  const provider = ws?.embeddingProviderId ? await s.providers.get(ws.embeddingProviderId) : null;
+  const provider = providerId ? await s.providers.get(providerId) : null;
   let target: EmbeddingTarget = { kind: "ollama-local", model };
   if (provider) {
     let secret: string | null = null;

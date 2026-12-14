@@ -1,5 +1,5 @@
 import { AttendantConfigSchema } from "@botbot/core";
-import { ATTENDANT_STATUSES, type Db } from "@botbot/db";
+import { ATTENDANT_STATUSES, type Db, scoped } from "@botbot/db";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
@@ -104,6 +104,17 @@ export async function attendantRoutes(app: FastifyInstance, opts: { db: Db }) {
     }
     const config = AttendantConfigSchema.safeParse(normalizeConfigInput(rawConfig));
     if (!config.success) return invalidBody(reply, issuesOf(config.error));
+
+    // Só FAQs deste workspace (não UUID também é recusado, sem ir ao banco).
+    const faqIds = [...new Set(config.data.knowledge.faqIds)];
+    if (faqIds.length > 0) {
+      const owned = faqIds.every((id) => UUID.test(id))
+        ? await scoped(db, request.ctx.workspaceId).faqs.ownedIds(faqIds)
+        : [];
+      if (owned.length !== faqIds.length) {
+        return reply.code(400).send({ error: "faq_invalido" });
+      }
+    }
 
     const patch: Parameters<typeof svc.update>[3] = {};
     if (fields.name !== undefined) patch.name = fields.name;

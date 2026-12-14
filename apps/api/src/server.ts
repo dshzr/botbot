@@ -1,7 +1,8 @@
 import type { Writable } from "node:stream";
 import type { MasterKeys } from "@botbot/core";
 import type { Db } from "@botbot/db";
-import type { Embedder } from "@botbot/knowledge";
+import type { FileStore } from "@botbot/files";
+import { type Embedder, workspaceEmbedder } from "@botbot/knowledge";
 import cors from "@fastify/cors";
 import Fastify, {
   type FastifyError,
@@ -14,11 +15,15 @@ import { createLogger } from "./logger.ts";
 import { sessionPlugin } from "./plugins/session.ts";
 import { attendantRoutes } from "./routes/attendants.ts";
 import { authRoutes } from "./routes/auth.ts";
+import { embeddingRoutes } from "./routes/embedding.ts";
+import { faqRoutes } from "./routes/faqs.ts";
+import { knowledgeSourceRoutes } from "./routes/knowledge-sources.ts";
 import { meRoutes } from "./routes/me.ts";
 import { playgroundRoutes } from "./routes/playground.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
+import type { Enqueue, UrlLookup } from "./services/knowledge.ts";
 
 export type ServerDeps = {
   db: Db;
@@ -29,7 +34,16 @@ export type ServerDeps = {
   /** Intervalo do `: ping` da janela de teste (padrão 15 s; menor nos testes). */
   playgroundPingMs?: number;
   /** Troca o resolvedor de embeddings do workspace (testes). */
-  embedderFor?: (workspaceId: string) => Promise<Embedder>;
+  embedderFor?: (
+    workspaceId: string,
+    candidate?: { providerId: string | null; model: string },
+  ) => Promise<Embedder>;
+  /** Armazenamento dos arquivos das fontes. */
+  files: FileStore;
+  /** Fila de indexação (`index-source`, `index-entry`, `reindex-workspace`). */
+  enqueue: Enqueue;
+  /** Troca a resolução de DNS da checagem de URL de fontes (testes). */
+  urlLookup?: UrlLookup;
 };
 
 /** Monta o servidor sem ler `process.env`: tudo chega por `deps`. */
@@ -73,11 +87,32 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.register(workspaceRoutes, { db });
   app.register(providerRoutes, { db, keys: deps.keys, env });
   app.register(attendantRoutes, { db });
+  const embedderFor =
+    deps.embedderFor ??
+    ((workspaceId: string, candidate?: { providerId: string | null; model: string }) =>
+      workspaceEmbedder(
+        {
+          db,
+          keys: deps.keys,
+          nodeEnv: env.NODE_ENV,
+          ollamaUrl: env.OLLAMA_URL,
+          embeddingsFake: env.EMBEDDINGS_FAKE,
+        },
+        workspaceId,
+        candidate,
+      ));
+  const queueDeps = { db, files: deps.files, enqueue: deps.enqueue };
+  app.register(faqRoutes, queueDeps);
+  app.register(knowledgeSourceRoutes, {
+    ...queueDeps,
+    ...(deps.urlLookup ? { lookup: deps.urlLookup } : {}),
+  });
+  app.register(embeddingRoutes, { db, enqueue: deps.enqueue, embedderFor });
   app.register(playgroundRoutes, {
     db,
     keys: deps.keys,
     env,
-    ...(deps.embedderFor ? { embedderFor: deps.embedderFor } : {}),
+    embedderFor,
     ...(deps.playgroundPingMs !== undefined ? { pingIntervalMs: deps.playgroundPingMs } : {}),
   });
 

@@ -16,6 +16,8 @@ declare module "fastify" {
   interface FastifyContextConfig {
     /** Rota sem sessão (`/api/setup`, `/api/auth/*`). */
     public?: boolean;
+    /** Rota que aceita `multipart/form-data` no lugar de JSON (só o upload de fontes). */
+    allowMultipart?: boolean;
   }
 }
 
@@ -38,6 +40,10 @@ function isJson(contentType: string | undefined): boolean {
   return contentType?.split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
+function isMultipart(contentType: string | undefined): boolean {
+  return contentType?.split(";")[0]?.trim().toLowerCase() === "multipart/form-data";
+}
+
 export const sessionPlugin = fp<{ auth: Auth; db: Db; webUrl: string }>(async (app, opts) => {
   const { auth, db } = opts;
   const webOrigin = new URL(opts.webUrl).origin;
@@ -48,8 +54,8 @@ export const sessionPlugin = fp<{ auth: Auth; db: Db; webUrl: string }>(async (a
    * CSRF (spec §11), além do cookie SameSite=Lax: em métodos que mudam estado, `Origin`
    * presente e diferente do painel → 403; corpo que não seja JSON → 415 (bloqueia os
    * "simple requests" entre sites: text/plain e formulários). `/api/auth/*` fica de fora: o
-   * Better Auth confere a origem com `trustedOrigins`. Upload multipart, quando existir,
-   * precisará de exceção explícita aqui.
+   * Better Auth confere a origem com `trustedOrigins`. Upload multipart só passa na rota
+   * que declara `config.allowMultipart`; o `Origin` continua valendo para ela.
    */
   app.addHook("onRequest", async (request, reply) => {
     if (!STATE_CHANGING.has(request.method)) return;
@@ -59,7 +65,10 @@ export const sessionPlugin = fp<{ auth: Auth; db: Db; webUrl: string }>(async (a
     if (origin !== undefined && origin !== webOrigin) {
       return reply.code(403).send({ error: "bad_origin" });
     }
-    if (hasBody(request) && !isJson(request.headers["content-type"])) {
+    const contentType = request.headers["content-type"];
+    const multipartOk =
+      request.routeOptions.config?.allowMultipart === true && isMultipart(contentType);
+    if (hasBody(request) && !isJson(contentType) && !multipartOk) {
       return reply.code(415).send({ error: "unsupported_media_type" });
     }
   });

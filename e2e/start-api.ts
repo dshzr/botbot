@@ -3,8 +3,15 @@
 import { randomBytes } from "node:crypto";
 import { runMigrations } from "@botbot/db";
 import postgres from "postgres";
-import { adminDatabaseUrl } from "./db.ts";
-import { E2E_API_URL, E2E_DB_NAME, E2E_FILES_DIR, E2E_MASTER_KEY, E2E_WEB_URL } from "./ports.ts";
+import { adminDatabaseUrl, e2eValkeyUrl } from "./db.ts";
+import {
+  E2E_API_URL,
+  E2E_DB_NAME,
+  E2E_FILES_DIR,
+  E2E_MASTER_KEY,
+  E2E_VALKEY_DB,
+  E2E_WEB_URL,
+} from "./ports.ts";
 
 const admin = adminDatabaseUrl();
 
@@ -24,6 +31,7 @@ Object.assign(process.env, {
   WEB_URL: E2E_WEB_URL,
   BETTER_AUTH_SECRET: randomBytes(32).toString("base64"),
   BOTBOT_MASTER_KEY: E2E_MASTER_KEY,
+  VALKEY_URL: e2eValkeyUrl(E2E_VALKEY_DB),
   FILES_DIR: E2E_FILES_DIR,
   LOGIN_RATE_LIMIT: "50",
   LOG_LEVEL: "warn",

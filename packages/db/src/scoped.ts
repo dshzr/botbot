@@ -16,7 +16,12 @@ export type NewAttendantVersion = Omit<typeof attendantVersions.$inferInsert, Ma
 export type NewProvider = Omit<typeof aiProviders.$inferInsert, Managed>;
 export type ProviderPatch = Partial<NewProvider>;
 export type NewRun = Omit<typeof agentRuns.$inferInsert, Managed>;
-export type WorkspacePatch = Partial<Pick<typeof workspaces.$inferInsert, "name" | "timezone">>;
+export type WorkspacePatch = Partial<
+  Pick<
+    typeof workspaces.$inferInsert,
+    "name" | "timezone" | "embeddingProviderId" | "embeddingModel"
+  >
+>;
 
 export type NewFaq = Omit<typeof faqs.$inferInsert, Managed>;
 export type FaqPatch = Partial<NewFaq>;
@@ -131,16 +136,23 @@ export function scoped(db: DbExecutor, workspaceId: string) {
   return {
     workspaceId,
 
-    /** O próprio workspace (só nome e fuso são editáveis). */
+    /** O próprio workspace (nome, fuso e destino dos embeddings são editáveis). */
     workspace: {
       get: async () => {
         const [row] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId));
         return row ?? null;
       },
       update: async (patch: WorkspacePatch) => {
+        if (patch.embeddingProviderId && !(await ownsProvider(patch.embeddingProviderId))) {
+          throw new Error("provedor não encontrado neste workspace");
+        }
         const set: WorkspacePatch = {};
         if (patch.name !== undefined) set.name = patch.name;
         if (patch.timezone !== undefined) set.timezone = patch.timezone;
+        if (patch.embeddingProviderId !== undefined) {
+          set.embeddingProviderId = patch.embeddingProviderId;
+        }
+        if (patch.embeddingModel !== undefined) set.embeddingModel = patch.embeddingModel;
         const [row] = await db
           .update(workspaces)
           .set({ ...set, updatedAt: new Date() })
@@ -457,6 +469,36 @@ export function scoped(db: DbExecutor, workspaceId: string) {
     },
 
     knowledge: {
+      /**
+       * Situação da indexação do workspace: fontes por status e entradas (indexada = tem pedaço
+       * com vetor gravado pelo modelo `model`).
+       */
+      indexStatus: async (model: string) => {
+        const sources = await db
+          .select({ status: knowledgeSources.status, n: sql<number>`count(*)::int` })
+          .from(knowledgeSources)
+          .where(eq(knowledgeSources.workspaceId, workspaceId))
+          .groupBy(knowledgeSources.status);
+        const [entries] = await db
+          .select({
+            total: sql<number>`count(*)::int`,
+            indexed: sql<number>`(count(*) filter (where exists (
+              select 1 from ${knowledgeChunks} c
+              where c.entry_id = faq_entries.id
+                and c.workspace_id = ${workspaceId}
+                and c.embedding is not null
+                and c.embedding_model = ${model}
+            )))::int`,
+          })
+          .from(faqEntries)
+          .where(eq(faqEntries.workspaceId, workspaceId));
+        return {
+          sources: Object.fromEntries(sources.map((r) => [r.status, r.n])) as Partial<
+            Record<(typeof knowledgeSources.$inferSelect)["status"], number>
+          >,
+          entries: { total: entries?.total ?? 0, indexed: entries?.indexed ?? 0 },
+        };
+      },
       /**
        * Busca híbrida: 20 melhores por cosseno (só `embedding_model` igual ao pedido; HNSW) e 20
        * pela busca textual em português, combinados por ranking recíproco. FAQs de outro

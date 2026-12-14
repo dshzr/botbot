@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Writable } from "node:stream";
 import { loadMasterKeys } from "@botbot/core";
 import { useTestDb } from "@botbot/db/testing";
+import { createDiskStore } from "@botbot/files";
+import type { KnowledgeJob } from "@botbot/queue";
 import type { FastifyInstance, InjectOptions } from "fastify";
 import { afterAll, beforeAll } from "vitest";
 import type { Env } from "../src/env.ts";
@@ -20,6 +25,8 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     WEB_URL,
     TRUST_PROXY: false,
     LOGIN_RATE_LIMIT: 100,
+    VALKEY_URL: "redis://127.0.0.1:1",
+    FILES_DIR: "/tmp/botbot-test-unused",
     OLLAMA_URL: "http://127.0.0.1:1/v1",
     EMBEDDINGS_FAKE: true,
     ...overrides,
@@ -41,11 +48,17 @@ export class LogCapture extends Writable {
 /** Servidor com banco temporário próprio (um por arquivo de teste). */
 export function useTestServer(
   overrides: Partial<Env> = {},
-  deps: Pick<ServerDeps, "playgroundPingMs" | "embedderFor"> = {},
+  deps: Partial<
+    Pick<ServerDeps, "playgroundPingMs" | "embedderFor" | "urlLookup" | "enqueue">
+  > = {},
 ) {
   const t = useTestDb();
   const logs = new LogCapture();
   let app: FastifyInstance;
+  /** Jobs de conhecimento enfileirados pela API (fila falsa, em memória). */
+  const jobs: KnowledgeJob[] = [];
+  const filesDir = mkdtempSync(join(tmpdir(), "botbot-api-files-"));
+  const files = createDiskStore(filesDir);
 
   beforeAll(async () => {
     const env = testEnv(overrides);
@@ -54,6 +67,10 @@ export function useTestServer(
       keys: loadMasterKeys({ BOTBOT_MASTER_KEY: env.BOTBOT_MASTER_KEY }),
       env,
       logStream: logs,
+      files,
+      enqueue: async (job) => {
+        jobs.push(job);
+      },
       ...deps,
     });
     await app.ready();
@@ -61,9 +78,10 @@ export function useTestServer(
 
   afterAll(async () => {
     await app?.close();
+    rmSync(filesDir, { recursive: true, force: true });
   });
 
-  return { app: () => app, db: t.db, logs };
+  return { app: () => app, db: t.db, logs, jobs, files, filesDir };
 }
 
 export const owner = {

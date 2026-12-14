@@ -1,4 +1,8 @@
+import { isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 const EnvSchema = z
   .object({
@@ -34,6 +38,12 @@ const EnvSchema = z
       }),
     /** Tentativas de login por IP por minuto. */
     LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(5),
+    VALKEY_URL: z.string().min(1, "VALKEY_URL ausente"),
+    /** Pasta dos arquivos originais; caminho relativo vale a partir da raiz do repositório. */
+    FILES_DIR: z
+      .string()
+      .default("./.data/files")
+      .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
     OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
     /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
     EMBEDDINGS_FAKE: z

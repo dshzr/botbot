@@ -76,6 +76,7 @@ describe("ambiente de embeddings", () => {
     BOTBOT_MASTER_KEY: "k",
     API_URL: "http://localhost:3001",
     WEB_URL: "http://localhost:3000",
+    VALKEY_URL: "redis://localhost:6379",
   });
 
   it("OLLAMA_URL tem padrão e EMBEDDINGS_FAKE vale só em NODE_ENV=test", () => {
