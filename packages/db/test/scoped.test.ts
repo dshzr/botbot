@@ -51,6 +51,63 @@ describe("scoped: atendentes", () => {
   });
 });
 
+describe("scoped: versão atual do atendente", () => {
+  it("só aceita versão do próprio atendente", async () => {
+    const { db, a, b } = await twoWorkspaces();
+    const sa = scoped(db, a.id);
+    const att = await sa.attendants.insert({ name: "Ana" });
+    const other = await sa.attendants.insert({ name: "Outra" });
+    const mk = (attendantId: string) =>
+      sa.attendantVersions.insert({ attendantId, number: 1, config: {}, createdBy: "u" });
+    const own = await mk(att.id);
+    const sameWsOther = await mk(other.id);
+    const sb = scoped(db, b.id);
+    const attB = await sb.attendants.insert({ name: "B" });
+    const foreign = await sb.attendantVersions.insert({
+      attendantId: attB.id,
+      number: 1,
+      config: {},
+      createdBy: "u",
+    });
+
+    await expect(sa.attendants.update(att.id, { currentVersionId: foreign.id })).rejects.toThrow(
+      /versão/,
+    );
+    await expect(
+      sa.attendants.update(att.id, { currentVersionId: sameWsOther.id }),
+    ).rejects.toThrow(/versão/);
+    expect(
+      (await sa.attendants.update(att.id, { currentVersionId: own.id }))?.currentVersionId,
+    ).toBe(own.id);
+    expect(
+      (await sa.attendants.update(att.id, { currentVersionId: null }))?.currentVersionId,
+    ).toBeNull();
+  });
+
+  it("insert recusa currentVersionId", async () => {
+    const { db, a } = await twoWorkspaces();
+    await expect(
+      scoped(db, a.id).attendants.insert({ name: "X", currentVersionId: newId() }),
+    ).rejects.toThrow(/versão/);
+  });
+});
+
+describe("scoped: cache de modelos", () => {
+  it("isola get/put por workspace", async () => {
+    const { db, a, b } = await twoWorkspaces();
+    const prov = await scoped(db, a.id).providers.insert(providerInput);
+    const sa = scoped(db, a.id).providers.modelsCache;
+    const sb = scoped(db, b.id).providers.modelsCache;
+    expect(await sa.get(prov.id)).toBeNull();
+    await sa.put(prov.id, ["m1"]);
+    await sa.put(prov.id, ["m1", "m2"]);
+    expect((await sa.get(prov.id))?.models).toEqual(["m1", "m2"]);
+    expect(await sb.get(prov.id)).toBeNull();
+    await expect(sb.put(prov.id, ["x"])).rejects.toThrow(/provedor/);
+    expect((await sa.get(prov.id))?.models).toEqual(["m1", "m2"]);
+  });
+});
+
 describe("scoped: versões de atendente", () => {
   it("insere, lista por atendente e isola entre workspaces", async () => {
     const { db, a, b } = await twoWorkspaces();
@@ -162,6 +219,26 @@ describe("scoped: execuções", () => {
         attendantVersionId: ver.id,
       }),
     ).rejects.toThrow(/atendente/);
+  });
+
+  it("recusa atendente próprio com versão de outro workspace", async () => {
+    const { db, a, b } = await twoWorkspaces();
+    const attA = await scoped(db, a.id).attendants.insert({ name: "A" });
+    const sb = scoped(db, b.id);
+    const attB = await sb.attendants.insert({ name: "B" });
+    const foreign = await sb.attendantVersions.insert({
+      attendantId: attB.id,
+      number: 1,
+      config: {},
+      createdBy: "u",
+    });
+    await expect(
+      scoped(db, a.id).runs.insert({
+        ...base,
+        attendantId: attA.id,
+        attendantVersionId: foreign.id,
+      }),
+    ).rejects.toThrow(/versão/);
   });
 
   it("recusa versão que não pertence ao atendente informado", async () => {

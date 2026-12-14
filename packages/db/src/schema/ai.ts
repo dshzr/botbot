@@ -35,10 +35,17 @@ export const aiProviders = pgTable(
   (t) => [index("ai_providers_workspace_id_idx").on(t.workspaceId)],
 );
 
-export const aiModelsCache = pgTable("ai_models_cache", {
-  providerId: uuid("provider_id")
-    .primaryKey()
-    .references(() => aiProviders.id, { onDelete: "cascade" }),
-  models: jsonb("models").notNull(),
-  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const aiModelsCache = pgTable(
+  "ai_models_cache",
+  {
+    providerId: uuid("provider_id")
+      .primaryKey()
+      .references(() => aiProviders.id, { onDelete: "cascade" }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    models: jsonb("models").notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_models_cache_workspace_id_idx").on(t.workspaceId)],
+);

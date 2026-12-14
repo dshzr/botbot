@@ -1,0 +1,3 @@
+ALTER TABLE "ai_models_cache" ADD COLUMN "workspace_id" uuid NOT NULL;--> statement-breakpoint
+ALTER TABLE "ai_models_cache" ADD CONSTRAINT "ai_models_cache_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "ai_models_cache_workspace_id_idx" ON "ai_models_cache" USING btree ("workspace_id");

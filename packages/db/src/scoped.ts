@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { Db } from "./client.ts";
-import { aiProviders } from "./schema/ai.ts";
+import { aiModelsCache, aiProviders } from "./schema/ai.ts";
 import { attendants, attendantVersions } from "./schema/attendants.ts";
 import { agentRuns } from "./schema/runs.ts";
 
@@ -34,6 +34,28 @@ export function scoped(db: Db, workspaceId: string) {
     return row !== undefined;
   };
 
+  const ownsVersionOf = async (versionId: string, attendantId: string) => {
+    const [row] = await db
+      .select({ id: attendantVersions.id })
+      .from(attendantVersions)
+      .where(
+        and(
+          eq(attendantVersions.id, versionId),
+          eq(attendantVersions.workspaceId, workspaceId),
+          eq(attendantVersions.attendantId, attendantId),
+        ),
+      );
+    return row !== undefined;
+  };
+
+  const ownsProvider = async (id: string) => {
+    const [row] = await db
+      .select({ id: aiProviders.id })
+      .from(aiProviders)
+      .where(and(eq(aiProviders.id, id), eq(aiProviders.workspaceId, workspaceId)));
+    return row !== undefined;
+  };
+
   return {
     workspaceId,
 
@@ -52,6 +74,9 @@ export function scoped(db: Db, workspaceId: string) {
         return row ?? null;
       },
       insert: async (input: NewAttendant) => {
+        if (input.currentVersionId != null) {
+          throw new Error("versão atual não pode ser definida ao criar o atendente");
+        }
         const [row] = await db
           .insert(attendants)
           .values({ ...sanitize(input), workspaceId })
@@ -60,6 +85,9 @@ export function scoped(db: Db, workspaceId: string) {
         return row;
       },
       update: async (id: string, patch: AttendantPatch) => {
+        if (patch.currentVersionId != null && !(await ownsVersionOf(patch.currentVersionId, id))) {
+          throw new Error("versão não encontrada para este atendente");
+        }
         const [row] = await db
           .update(attendants)
           .set({ ...sanitize(patch), updatedAt: new Date() })
@@ -137,6 +165,35 @@ export function scoped(db: Db, workspaceId: string) {
           .where(and(eq(aiProviders.id, id), eq(aiProviders.workspaceId, workspaceId)))
           .returning();
         return row ?? null;
+      },
+      modelsCache: {
+        get: async (providerId: string) => {
+          const [row] = await db
+            .select()
+            .from(aiModelsCache)
+            .where(
+              and(
+                eq(aiModelsCache.providerId, providerId),
+                eq(aiModelsCache.workspaceId, workspaceId),
+              ),
+            );
+          return row ?? null;
+        },
+        put: async (providerId: string, models: unknown) => {
+          if (!(await ownsProvider(providerId))) {
+            throw new Error("provedor não encontrado neste workspace");
+          }
+          const [row] = await db
+            .insert(aiModelsCache)
+            .values({ providerId, workspaceId, models })
+            .onConflictDoUpdate({
+              target: aiModelsCache.providerId,
+              set: { models, fetchedAt: new Date() },
+            })
+            .returning();
+          if (!row) throw new Error("falha ao gravar cache de modelos");
+          return row;
+        },
       },
       remove: async (id: string) => {
         const [row] = await db
