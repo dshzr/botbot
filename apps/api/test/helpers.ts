@@ -108,6 +108,7 @@ export function useOwner(
   return {
     workspaceId: () => workspaceId,
     userId: () => userId,
+    cookie: () => cookie,
     req: (app: FastifyInstance, opts: InjectOptions) =>
       app.inject({ ...opts, headers: { ...opts.headers, cookie } }),
   };

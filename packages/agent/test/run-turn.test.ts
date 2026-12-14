@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { type AttendantConfig, defaultAttendantConfig } from "@botbot/core";
 import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
   type BotTool,
@@ -65,16 +65,19 @@ const toolCall = (toolName: string, input: unknown, id: string): GenerateResult 
   warnings: [],
 });
 
-/** Provedor que sempre falha (erro com a chave na mensagem e corpo do upstream). */
-function failing() {
+/**
+ * Provedor que sempre falha (erro com a chave na mensagem e corpo do upstream).
+ * Padrão: 503 (transitório, `isRetryable`); 4xx fora de 408/429 não é transitório.
+ */
+function failing(statusCode = 503) {
   return scripted(async () => {
     throw new APICallError({
       message: `Unauthorized: invalid key ${SECRET}`,
       url: "https://api.example.com/v1/chat",
       requestBodyValues: { apiKey: SECRET },
-      statusCode: 401,
+      statusCode,
       responseBody: `{"error":"bad key ${SECRET}","upstream":"segredo-do-corpo"}`,
-      isRetryable: false,
+      isRetryable: statusCode === 408 || statusCode === 429 || statusCode >= 500,
     });
   });
 }
@@ -300,6 +303,97 @@ describe("runTurn", () => {
     expect(bad.calls).toHaveLength(3);
     expect(r.status).toBe("error");
     expect(r.handoff).toEqual({ reason: "falha_do_modelo" });
+  });
+
+  it("erro não transitório (401) → sem novas tentativas do mesmo modelo, vai direto à reserva", async () => {
+    sleeps.length = 0;
+    const bad = failing(401);
+    const r = await runTurn(input({ provider: bad.provider, fallbackProvider: fake }));
+    expect(bad.calls).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+    expect(r.status).toBe("fallback");
+    expect(r.replyText).toBe("eco: oi");
+  });
+
+  it("429 e 408 continuam sendo repetidos (3 tentativas)", async () => {
+    for (const status of [429, 408]) {
+      const bad = failing(status);
+      await runTurn(input({ provider: bad.provider, fallbackProvider: fake }));
+      expect(bad.calls).toHaveLength(3);
+    }
+  });
+
+  it("400 dos dois modelos → uma tentativa de cada e resultado de erro", async () => {
+    const a = failing(400);
+    const b = failing(400);
+    const r = await runTurn(input({ provider: a.provider, fallbackProvider: b.provider }));
+    expect(a.calls).toHaveLength(1);
+    expect(b.calls).toHaveLength(1);
+    expect(r.status).toBe("error");
+    expect(r.handoff).toEqual({ reason: "falha_do_modelo" });
+  });
+
+  describe("cancelamento (signal)", () => {
+    /** Provedor que só termina quando a chamada é abortada. */
+    const untilAborted = () =>
+      scripted(
+        (options) =>
+          new Promise<GenerateResult>((_, reject) => {
+            options.abortSignal?.addEventListener("abort", () => reject(new Error("abortado")));
+          }),
+      );
+
+    it("abortar no meio da tentativa → para já, sem novas tentativas nem reserva", async () => {
+      sleeps.length = 0;
+      const stuck = untilAborted();
+      const reserva = scripted(async () => text("reserva"));
+      const controller = new AbortController();
+      const pending = runTurn(
+        input({
+          provider: stuck.provider,
+          fallbackProvider: reserva.provider,
+          signal: controller.signal,
+        }),
+      );
+      await vi.waitFor(() => expect(stuck.calls).toHaveLength(1));
+      controller.abort();
+      const r = await pending;
+      expect(stuck.calls).toHaveLength(1);
+      expect(reserva.calls).toHaveLength(0);
+      expect(sleeps).toEqual([]);
+      expect(r.status).toBe("error");
+      expect(r.error).toBe("aborted");
+      expect(r.handoff).toBeNull();
+      expect(r.replyText).toBe("");
+    });
+
+    it("abortar durante a espera entre tentativas → não tenta de novo", async () => {
+      const bad = failing();
+      const controller = new AbortController();
+      const r = await runTurn(
+        input({
+          provider: bad.provider,
+          fallbackProvider: fake,
+          signal: controller.signal,
+          // A espera nunca termina sozinha: só o abort a interrompe.
+          sleep: () => {
+            controller.abort();
+            return new Promise(() => {});
+          },
+        }),
+      );
+      expect(bad.calls).toHaveLength(1);
+      expect(r.status).toBe("error");
+      expect(r.error).toBe("aborted");
+      expect(r.handoff).toBeNull();
+    });
+
+    it("signal já abortado → nenhuma chamada ao modelo", async () => {
+      const ok = scripted(async () => text("oi"));
+      const r = await runTurn(input({ provider: ok.provider, signal: AbortSignal.abort() }));
+      expect(ok.calls).toHaveLength(0);
+      expect(r.error).toBe("aborted");
+    });
   });
 
   it("texto de erro não contém a chave nem o corpo do upstream", async () => {

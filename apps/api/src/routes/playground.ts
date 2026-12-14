@@ -153,6 +153,15 @@ export async function playgroundRoutes(
       reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
+    // "Parar" na janela ou aba fechada: cancela o turno no servidor (sem novas tentativas nem
+    // reserva). Usa o `close` da resposta: o `close` de `request.raw` dispara assim que o corpo
+    // é lido (Node ≥ 16), não quando a conexão cai.
+    const disconnect = new AbortController();
+    const onClose = () => {
+      if (!reply.raw.writableFinished) disconnect.abort();
+    };
+    reply.raw.on("close", onClose);
+
     const started = performance.now();
     let result: TurnResult | null = null;
     let failure: string | null = null;
@@ -170,6 +179,7 @@ export async function playgroundRoutes(
         extraContext: [],
         tools: {},
         contextTokenBudget: CONTEXT_TOKEN_BUDGET,
+        signal: disconnect.signal,
       });
     } catch (err) {
       failure = redact(sanitizeError(err));
@@ -206,10 +216,16 @@ export async function playgroundRoutes(
       send("error", { message: INTERNAL_ERROR_MESSAGE });
     }
     send("done", {});
+    reply.raw.off("close", onClose);
     reply.raw.end();
     // O hijack pula o onResponse: esta é a linha de conclusão da requisição.
     request.log.info(
-      { attendantId: attendant.id, status: result?.status ?? "error", durationMs },
+      {
+        attendantId: attendant.id,
+        status: result?.status ?? "error",
+        aborted: disconnect.signal.aborted,
+        durationMs,
+      },
       "playground turn finished",
     );
   });

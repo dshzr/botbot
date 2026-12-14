@@ -21,6 +21,8 @@ export const RETRY_WAITS_MS = [500, 1500] as const;
 export const MODEL_FAILURE_REASON = "falha_do_modelo";
 export const STEP_LIMIT_REASON = "limite_de_passos";
 export const EMPTY_REPLY_REASON = "resposta_vazia";
+/** `error` do resultado quando o turno foi cancelado (`signal`). */
+export const ABORTED_ERROR = "aborted";
 export const DEFAULT_ATTEMPT_TIMEOUT_MS = 60_000;
 export const DEFAULT_TOOL_TIMEOUT_MS = 20_000;
 const MAX_ERROR_CHARS = 200;
@@ -33,10 +35,46 @@ export type RunTurnOptions = {
   attemptTimeoutMs?: number;
   /** Tempo máximo de cada chamada de ferramenta extra. Padrão 20 s. */
   toolTimeoutMs?: number;
+  /**
+   * Cancela o turno (ex.: o cliente fechou a conexão). Aborta a tentativa em curso e a espera
+   * entre tentativas; não tenta de novo nem usa a reserva. Resultado: `status: "error"`,
+   * `error: "aborted"`, sem handoff.
+   */
+  signal?: AbortSignal;
 };
 
 export class TurnTimeoutError extends Error {
   override name = "TurnTimeoutError";
+}
+
+class TurnAbortedError extends Error {
+  override name = "TurnAbortedError";
+}
+
+/** Rejeita com `TurnAbortedError` assim que `signal` abortar (mesmo que `promise` ignore o sinal). */
+async function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) throw new TurnAbortedError(ABORTED_ERROR);
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new TurnAbortedError(ABORTED_ERROR));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
+ * Erro que vale repetir no mesmo modelo. `APICallError` usa o `isRetryable` do SDK (408, 409,
+ * 429 e 5xx); outros 4xx (chave inválida, pedido recusado) não melhoram com nova tentativa.
+ * Erros sem status (rede, tempo limite) contam como transitórios.
+ */
+export function isTransientError(error: unknown): boolean {
+  if (APICallError.isInstance(error)) return error.isRetryable;
+  return true;
 }
 
 /**
@@ -140,6 +178,7 @@ type AttemptContext = {
   toolTimeoutMs: number;
   /** Uso somado do turno inteiro, inclusive de tentativas que falharam. */
   usage: Usage;
+  signal: AbortSignal | undefined;
 };
 
 async function attemptOnce(
@@ -161,6 +200,9 @@ async function attemptOnce(
 
   const effort = input.config.model.effort;
   const controller = new AbortController();
+  const outer = ctx.signal;
+  const forwardAbort = () => controller.abort(outer?.reason);
+  outer?.addEventListener("abort", forwardAbort, { once: true });
   const call = generateText({
     model: provider.languageModel(modelId),
     instructions: ctx.instructions,
@@ -179,7 +221,15 @@ async function attemptOnce(
       ctx.usage.outputTokens += usage.outputTokens ?? 0;
     },
   });
-  const result = await withTimeout(call, ctx.attemptTimeoutMs, "tentativa", controller);
+  let result: Awaited<typeof call>;
+  try {
+    result = await raceAbort(
+      withTimeout(call, ctx.attemptTimeoutMs, "tentativa", controller),
+      outer,
+    );
+  } finally {
+    outer?.removeEventListener("abort", forwardAbort);
+  }
   return {
     text: result.text.trim(),
     hitStepLimit: result.stoppedBy === "stop-condition",
@@ -188,21 +238,33 @@ async function attemptOnce(
   };
 }
 
-/** Até 3 tentativas do mesmo modelo; devolve o resultado ou o último erro. */
+type RetryOutcome =
+  | { ok: true; attempt: Attempt }
+  | { ok: false; aborted: false; error: unknown }
+  | { ok: false; aborted: true };
+
+/**
+ * Até 3 tentativas do mesmo modelo; devolve o resultado ou o último erro.
+ * Erro não transitório encerra as tentativas desse modelo; cancelamento encerra tudo.
+ */
 async function withRetries(
   run: () => Promise<Attempt>,
   sleep: (ms: number) => Promise<void>,
-): Promise<{ ok: true; attempt: Attempt } | { ok: false; error: unknown }> {
+  signal: AbortSignal | undefined,
+): Promise<RetryOutcome> {
   let lastError: unknown;
   for (let i = 0; i <= RETRY_WAITS_MS.length; i++) {
-    if (i > 0) await sleep(RETRY_WAITS_MS[i - 1] as number);
     try {
+      if (i > 0) await raceAbort(sleep(RETRY_WAITS_MS[i - 1] as number), signal);
+      if (signal?.aborted) return { ok: false, aborted: true };
       return { ok: true, attempt: await run() };
     } catch (err) {
+      if (signal?.aborted) return { ok: false, aborted: true };
       lastError = err;
+      if (!isTransientError(err)) break;
     }
   }
-  return { ok: false, error: lastError };
+  return { ok: false, aborted: false, error: lastError };
 }
 
 /**
@@ -230,6 +292,7 @@ export async function runTurn(input: TurnInput & RunTurnOptions): Promise<TurnRe
     attemptTimeoutMs: input.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
     toolTimeoutMs: input.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
     usage: { inputTokens: 0, outputTokens: 0 },
+    signal: input.signal,
   };
 
   const principalModel = config.model.model ?? "";
@@ -238,8 +301,10 @@ export async function runTurn(input: TurnInput & RunTurnOptions): Promise<TurnRe
   const principal = await withRetries(
     () => attemptOnce(ctx, input.provider, principalModel),
     sleep,
+    input.signal,
   );
   if (principal.ok) return finish(ctx, principal.attempt, principalModel, false);
+  if (principal.aborted) return aborted(ctx, principalModel);
   errors.push(`principal: ${sanitizeError(principal.error)}`);
 
   const fallbackModel = config.model.fallback?.model;
@@ -248,8 +313,10 @@ export async function runTurn(input: TurnInput & RunTurnOptions): Promise<TurnRe
     const fallback = await withRetries(
       () => attemptOnce(ctx, fallbackProvider, fallbackModel),
       sleep,
+      input.signal,
     );
     if (fallback.ok) return finish(ctx, fallback.attempt, fallbackModel, true);
+    if (fallback.aborted) return aborted(ctx, fallbackModel);
     errors.push(`reserva: ${sanitizeError(fallback.error)}`);
   }
 
@@ -263,6 +330,21 @@ export async function runTurn(input: TurnInput & RunTurnOptions): Promise<TurnRe
     usedFallback: false,
     status: "error",
     error: errors.join("; "),
+  };
+}
+
+/** Turno cancelado: nada a enviar, sem handoff (ninguém está esperando a resposta). */
+function aborted(ctx: AttemptContext, model: string): TurnResult {
+  return {
+    replyText: "",
+    handoff: null,
+    close: false,
+    steps: [],
+    usage: { ...ctx.usage },
+    model,
+    usedFallback: false,
+    status: "error",
+    error: ABORTED_ERROR,
   };
 }
 

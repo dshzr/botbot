@@ -28,10 +28,12 @@ export {
 export { estimateTextTokens, estimateTokens, trimHistory } from "./turn/history-budget.ts";
 export { RULES_TEXT } from "./turn/rules.ts";
 export {
+  ABORTED_ERROR,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   DEFAULT_TOOL_TIMEOUT_MS,
   EMPTY_REPLY_REASON,
   guardedDownload,
+  isTransientError,
   MAX_TOOL_STEPS,
   MODEL_FAILURE_REASON,
   RETRY_WAITS_MS,
