@@ -274,7 +274,14 @@ export async function providerRoutes(
           "Este provedor é usado nos embeddings do FAQ. Troque o provedor em Configurações > Embeddings antes de apagá-lo.",
       });
     }
-    const row = await s.providers.remove(params.data.id);
+    const current = await s.providers.get(params.data.id);
+    if (!current) return notFound(reply);
+    // Assinatura: desconecta antes de apagar (logout oficial, login em andamento encerrado e
+    // pasta de credenciais apagada), como no DELETE /api/subscriptions/:kind.
+    if (isSubscription(current.kind)) {
+      await subscriptions.logout(request.ctx.workspaceId, PARAM_OF[current.kind]);
+    }
+    const row = await s.providers.remove(current.id);
     return row ? reply.code(204).send() : notFound(reply);
   });
 

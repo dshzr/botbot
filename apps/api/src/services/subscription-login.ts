@@ -47,7 +47,7 @@ export const systemClock: Clock = {
 export const LOGIN_TIMEOUT_MS = 10 * 60_000;
 export const STATUS_TTL_MS = 60_000;
 /** Tempo para o CLI imprimir o link antes de desistir. */
-const START_TIMEOUT_MS = 30_000;
+export const START_TIMEOUT_MS = 30_000;
 const KILL_GRACE_MS = 2_000;
 /** Só o começo da saída é examinado à procura do link; o resto é descartado sem ser guardado. */
 const MAX_SCAN_CHARS = 64 * 1024;
@@ -142,6 +142,8 @@ export type SubscriptionManagerOptions = {
   tmpRoot?: string;
   loginTimeoutMs?: number;
   statusTtlMs?: number;
+  /** Prazo para o CLI imprimir o link (padrão 30 s), contado pelo `clock`. */
+  startTimeoutMs?: number;
 };
 
 /** Mata o grupo do processo (o CLI pode ter filhos); SIGKILL se não sair a tempo. */
@@ -181,6 +183,25 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
   const tmpRoot = opts.tmpRoot ?? tmpdir();
   const loginTimeoutMs = opts.loginTimeoutMs ?? LOGIN_TIMEOUT_MS;
   const statusTtlMs = opts.statusTtlMs ?? STATUS_TTL_MS;
+  const startTimeoutMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
+  /**
+   * Fila por workspace+tipo: um `start()` (ou `logout()`) só começa depois que o anterior terminou.
+   * Sem ela, dois logins simultâneos passavam juntos pelo `await mkdtemp` e o primeiro processo
+   * ficava fora do mapa, vivo e sem dono.
+   */
+  const queues = new Map<string, Promise<unknown>>();
+  let closed = false;
+
+  function enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const run = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(task);
+    queues.set(key, run);
+    void run
+      .catch(() => {})
+      .finally(() => {
+        if (queues.get(key) === run) queues.delete(key);
+      });
+    return run;
+  }
   const logins = new Map<string, Entry>();
   const statusCache = new Map<string, { at: number; value: Promise<SubscriptionStatus> }>();
 
@@ -219,12 +240,23 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
     }
   }
 
-  async function start(
+  type StartHooks = { onDone?: (state: LoginState) => Promise<void> | void };
+
+  function start(
     workspaceId: string,
     kind: SubscriptionParam,
-    hooks: { onDone?: (state: LoginState) => Promise<void> | void } = {},
+    hooks: StartHooks = {},
+  ): Promise<LoginStart> {
+    return enqueue(keyOf(workspaceId, kind), () => startNow(workspaceId, kind, hooks));
+  }
+
+  async function startNow(
+    workspaceId: string,
+    kind: SubscriptionParam,
+    hooks: StartHooks,
   ): Promise<LoginStart> {
     const key = keyOf(workspaceId, kind);
+    if (closed) throw new LoginStartError("servidor encerrando");
     const previous = logins.get(key);
     if (previous) {
       finish(previous, "expirado", LOGIN_MESSAGES.replaced);
@@ -233,6 +265,10 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
 
     const dir = credDir(workspaceId, kind);
     const home = await mkdtemp(join(tmpRoot, "botbot-login-"));
+    if (closed) {
+      await rm(home, { recursive: true, force: true });
+      throw new LoginStartError("servidor encerrando");
+    }
     const args = kind === "claude" ? ["auth", "login", "--claudeai"] : ["login", "--device-auth"];
     let child: ChildProcess;
     try {
@@ -259,6 +295,9 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
       home,
       onDone: hooks.onDone,
     };
+    // Defesa extra: nada pode ter entrado no mapa durante o `await`, mas, se entrou, morre aqui.
+    const racing = logins.get(key);
+    if (racing) finish(racing, "expirado", LOGIN_MESSAGES.replaced);
     logins.set(key, entry);
     entry.timer = clock.setTimeout(
       () => finish(entry, "expirado", LOGIN_MESSAGES.expired),
@@ -276,7 +315,7 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
         if (logins.get(key) === entry) logins.delete(key);
         reject(new LoginStartError("o CLI não mostrou o link de login"));
       };
-      const startTimer = clock.setTimeout(fail, START_TIMEOUT_MS);
+      const startTimer = clock.setTimeout(fail, startTimeoutMs);
       const onData = (chunk: Buffer) => {
         // Depois do link, a saída continua sendo drenada e é jogada fora.
         if (settled) return;
@@ -335,6 +374,27 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
       : ({ status: "nao_conectado", account: null, cliVersion } satisfies SubscriptionStatus);
   }
 
+  async function logoutNow(workspaceId: string, kind: SubscriptionParam): Promise<void> {
+    const key = keyOf(workspaceId, kind);
+    const current = logins.get(key);
+    if (current) {
+      finish(current, "expirado", LOGIN_MESSAGES.cancelled);
+      logins.delete(key);
+    }
+    const dir = credDir(workspaceId, kind);
+    const home = await mkdtemp(join(tmpRoot, "botbot-logout-"));
+    try {
+      const args = kind === "claude" ? ["auth", "logout"] : ["logout"];
+      await runQuiet(binOf(kind), args, envOf(kind, home, dir));
+    } catch {
+      // Sem binário: a pasta é apagada do mesmo jeito.
+    } finally {
+      await rm(home, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
+      invalidate(workspaceId, kind);
+    }
+  }
+
   return {
     start,
     /** Estado do login; de outro workspace, de outro tipo ou substituído → null. */
@@ -371,28 +431,14 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
     },
     invalidate,
     /** Logout oficial, encerra o login em andamento e apaga a pasta de credenciais do tipo. */
-    async logout(workspaceId: string, kind: SubscriptionParam): Promise<void> {
-      const key = keyOf(workspaceId, kind);
-      const current = logins.get(key);
-      if (current) {
-        finish(current, "expirado", LOGIN_MESSAGES.cancelled);
-        logins.delete(key);
-      }
-      const dir = credDir(workspaceId, kind);
-      const home = await mkdtemp(join(tmpRoot, "botbot-logout-"));
-      try {
-        const args = kind === "claude" ? ["auth", "logout"] : ["logout"];
-        await runQuiet(binOf(kind), args, envOf(kind, home, dir));
-      } catch {
-        // Sem binário: a pasta é apagada do mesmo jeito.
-      } finally {
-        await rm(home, { recursive: true, force: true });
-        await rm(dir, { recursive: true, force: true });
-        invalidate(workspaceId, kind);
-      }
+    logout(workspaceId: string, kind: SubscriptionParam): Promise<void> {
+      // Na mesma fila do start(): um login que estava nascendo é encerrado aqui, não depois.
+      return enqueue(keyOf(workspaceId, kind), () => logoutNow(workspaceId, kind));
     },
-    /** Mata todos os logins em andamento (fechamento do servidor). */
+    /** Mata todos os logins em andamento e recusa novos (fechamento do servidor). */
     async shutdown(): Promise<void> {
+      // Starts na fila ou no `await mkdtemp` veem `closed` e desistem; os que já estão no mapa morrem aqui.
+      closed = true;
       for (const [key, entry] of logins) {
         finish(entry, "expirado", LOGIN_MESSAGES.cancelled);
         logins.delete(key);

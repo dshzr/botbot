@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -20,7 +21,11 @@ import { aiProviders, eq, memberships } from "@botbot/db";
 import { makeWorkspace } from "@botbot/db/testing";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { type Clock, createSubscriptionManager } from "../src/services/subscription-login.ts";
+import {
+  type Clock,
+  createSubscriptionManager,
+  START_TIMEOUT_MS,
+} from "../src/services/subscription-login.ts";
 import { useOwner, useTestServer } from "./helpers.ts";
 
 /** Textos parecidos com token que os CLIs falsos imprimem: nunca podem sair da API. */
@@ -422,6 +427,105 @@ describe("assinaturas: aviso de risco e login", () => {
       status: "erro",
       lastError: "A conta do Claude não está conectada",
     });
+  });
+
+  it("código com quebra de linha → 400", async () => {
+    const res = await call({
+      method: "POST",
+      url: `/api/subscriptions/claude/login/${randomUUID()}/code`,
+      payload: { code: "codigo-certo\nauth logout" },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("código com mais de 2000 caracteres → 400", async () => {
+    const res = await call({
+      method: "POST",
+      url: `/api/subscriptions/claude/login/${randomUUID()}/code`,
+      payload: { code: "a".repeat(2001) },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("CLI que não mostra o link a tempo → 502 login_indisponivel e processo morto", async () => {
+    writeFileSync(join(fakeDir, "claude-no-link"), "1");
+    const pending = call({ method: "POST", url: "/api/subscriptions/claude/login" });
+    const pid = await pidOf("claude-login.pid");
+    expect(isAlive(pid)).toBe(true);
+    // Prazo do link pelo relógio injetável (30 s), sem esperar de verdade.
+    clock.advance(START_TIMEOUT_MS);
+    const res = await pending;
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toMatchObject({ error: "login_indisponivel" });
+    expect(
+      await waitFor(
+        () => isAlive(pid),
+        (v) => !v,
+      ),
+    ).toBe(false);
+  });
+
+  it("DELETE /api/providers/:id de assinatura desconecta antes de apagar", async () => {
+    await call({ method: "POST", url: "/api/subscriptions/chatgpt/risk-ack" });
+    const row = await providerRow("chatgpt_subscription");
+    await call({ method: "POST", url: "/api/subscriptions/chatgpt/login" });
+    const pid = await pidOf("codex-login.pid");
+    const dir = join(dataDir, "subscriptions", o.workspaceId(), "codex");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "fake-logged-in"), "1");
+
+    const res = await call({ method: "DELETE", url: `/api/providers/${row?.id}` });
+    expect(res.statusCode).toBe(204);
+    expect(existsSync(join(fakeDir, "codex-logout.called"))).toBe(true);
+    expect(existsSync(dir)).toBe(false);
+    expect(await providerRow("chatgpt_subscription")).toBeNull();
+    expect(
+      await waitFor(
+        () => isAlive(pid),
+        (v) => !v,
+      ),
+    ).toBe(false);
+  });
+
+  it("duplo clique no login: os dois respondem e só o último fica valendo", async () => {
+    const [a, b] = await Promise.all([
+      call({ method: "POST", url: "/api/subscriptions/claude/login" }),
+      call({ method: "POST", url: "/api/subscriptions/claude/login" }),
+    ]);
+    expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+    const states = await Promise.all(
+      [a, b].map(async (r) => (await loginState("claude", r.json().loginId)).statusCode),
+    );
+    expect(states.sort()).toEqual([200, 404]);
+  });
+
+  it("dois start() simultâneos não deixam processo órfão depois do DELETE e do shutdown", async () => {
+    const pidsFile = join(fakeDir, "claude-login.pids");
+    const pids = () =>
+      existsSync(pidsFile)
+        ? readFileSync(pidsFile, "utf8").split("\n").filter(Boolean).map(Number)
+        : [];
+    // Os dois entram antes de qualquer um registrar o login (a janela do `await mkdtemp`).
+    const results = await Promise.allSettled([
+      manager.start(o.workspaceId(), "claude"),
+      manager.start(o.workspaceId(), "claude"),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    const started = await waitFor(pids, (v) => v.length >= 2);
+    expect(started).toHaveLength(2);
+
+    expect((await call({ method: "DELETE", url: "/api/subscriptions/claude" })).statusCode).toBe(
+      204,
+    );
+    await manager.shutdown();
+    for (const pid of started) {
+      expect(
+        await waitFor(
+          () => isAlive(pid),
+          (v) => !v,
+        ),
+      ).toBe(false);
+    }
   });
 
   it("nada da saída do CLI aparece nas respostas nem no log", () => {
