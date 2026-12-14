@@ -1,15 +1,13 @@
-import { BookOpenText } from "lucide-react";
 import type { Metadata } from "next";
-import { ComingSoon } from "@/components/coming-soon";
+import { redirect } from "next/navigation";
+import type { FaqSummary } from "@/lib/faq";
+import { serverGetJson } from "@/lib/server-api";
+import { FaqsView } from "./faqs-view";
 
 export const metadata: Metadata = { title: "FAQ de Atendimento" };
 
-export default function FaqPage() {
-  return (
-    <ComingSoon
-      icon={BookOpenText}
-      title="FAQ de Atendimento"
-      subtitle="Perguntas e respostas que os atendentes consultam."
-    />
-  );
+export default async function FaqPage() {
+  const faqs = await serverGetJson<FaqSummary[]>("/api/faqs");
+  if (!faqs) redirect("/entrar");
+  return <FaqsView initial={faqs} />;
 }
