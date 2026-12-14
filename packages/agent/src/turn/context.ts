@@ -46,9 +46,12 @@ export function buildSystemText(
   return parts.join("\n\n");
 }
 
-/** Impede que um trecho feche (ou abra) a seção `<referencia>` antes da hora. */
-function neutralizeDelimiters(snippet: string): string {
-  return snippet.replace(/<(\/?\s*referencia)/gi, "&lt;$1");
+/**
+ * Impede que um trecho feche (ou abra) a seção `<referencia>` antes da hora. Pega também as
+ * variações com espaço (`< /referencia`, `</REFERENCIA >`). Também vale para saída de ferramenta.
+ */
+export function neutralizeDelimiters(text: string): string {
+  return text.replace(/<(\s*\/?\s*referencia)/gi, "&lt;$1");
 }
 
 /** Limite de uma imagem embutida (`data:`), depois de decodificada. */

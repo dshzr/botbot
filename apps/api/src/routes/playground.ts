@@ -10,6 +10,7 @@ import {
 } from "@botbot/agent";
 import { type AttendantConfig, decryptSecret, type MasterKeys } from "@botbot/core";
 import { type aiProviders, type Db, scoped } from "@botbot/db";
+import { type Embedder, prepareKnowledge, workspaceEmbedder } from "@botbot/knowledge";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Env } from "../env.ts";
@@ -25,6 +26,7 @@ const MAX_IMAGES_PER_MESSAGE = 4;
 const MAX_IMAGE_URL_CHARS = 12 * 1024 * 1024;
 const BODY_LIMIT = 16 * 1024 * 1024;
 const CONTEXT_TOKEN_BUDGET = 24_000;
+const PREVIEW_CHARS = 200;
 const MAX_RUN_ERROR_CHARS = 500;
 const TURN_FAILED_MESSAGE = "O modelo não respondeu; foi enviada a resposta padrão do atendente.";
 const INTERNAL_ERROR_MESSAGE = "Erro interno ao executar o turno.";
@@ -80,10 +82,30 @@ const notReady = (reply: FastifyReply) => reply.code(409).send({ error: "attenda
 
 export async function playgroundRoutes(
   app: FastifyInstance,
-  opts: { db: Db; keys: MasterKeys; env: Env; pingIntervalMs?: number },
+  opts: {
+    db: Db;
+    keys: MasterKeys;
+    env: Env;
+    pingIntervalMs?: number;
+    embedderFor?: (workspaceId: string) => Promise<Embedder>;
+  },
 ) {
   const { db, keys, env } = opts;
   const pingIntervalMs = opts.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
+
+  const resolveEmbedder =
+    opts.embedderFor ??
+    ((workspaceId: string) =>
+      workspaceEmbedder(
+        {
+          db,
+          keys,
+          nodeEnv: env.NODE_ENV,
+          ollamaUrl: env.OLLAMA_URL,
+          embeddingsFake: env.EMBEDDINGS_FAKE,
+        },
+        workspaceId,
+      ));
 
   /** Provedor do workspace com o segredo só em memória; ausente ou não permitido → null. */
   async function buildProvider(workspaceId: string, providerId: string): Promise<Built | null> {
@@ -168,6 +190,17 @@ export async function playgroundRoutes(
     const ping = setInterval(() => {
       if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(": ping\n\n");
     }, pingIntervalMs);
+    // FAQ: atendente sem FAQ não monta o embedder nem envia o evento `knowledge`.
+    const hasFaq = config.knowledge.faqIds.length > 0;
+    let embedder: Embedder | null = null;
+    if (hasFaq) {
+      try {
+        embedder = await resolveEmbedder(workspaceId);
+      } catch (err) {
+        request.log.warn({ err }, "playground: embedder do FAQ indisponível");
+      }
+    }
+    const knowledge = await prepareKnowledge({ db, workspaceId, embedder }, { config, incoming });
     try {
       result = await runTurn({
         config,
@@ -176,8 +209,8 @@ export async function playgroundRoutes(
         fallbackProvider: fallback?.provider ?? null,
         history,
         incoming,
-        extraContext: [],
-        tools: {},
+        extraContext: knowledge.extraContext,
+        tools: knowledge.tools,
         contextTokenBudget: CONTEXT_TOKEN_BUDGET,
         signal: disconnect.signal,
       });
@@ -208,6 +241,22 @@ export async function playgroundRoutes(
     }
 
     if (result) {
+      result.knowledge = knowledge.hits.map((h) => ({
+        chunkId: h.chunkId,
+        sourceTitle: h.sourceTitle,
+        score: h.score,
+      }));
+      if (hasFaq) {
+        send("knowledge", {
+          hits: knowledge.hits.map((h) => ({
+            sourceTitle: h.sourceTitle,
+            page: h.page,
+            score: h.score,
+            preview: h.text.slice(0, PREVIEW_CHARS),
+          })),
+          warning: knowledge.warning,
+        });
+      }
       for (const step of result.steps) send("step", step);
       if (result.status === "error") send("error", { message: TURN_FAILED_MESSAGE });
       send("reply", { text: result.replyText, handoff: result.handoff, close: result.close });

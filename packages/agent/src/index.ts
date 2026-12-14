@@ -24,6 +24,7 @@ export {
   buildSystemText,
   decodeImageDataUrl,
   MAX_IMAGE_BYTES,
+  neutralizeDelimiters,
   toModelMessages,
 } from "./turn/context.ts";
 export { estimateTextTokens, estimateTokens, trimHistory } from "./turn/history-budget.ts";

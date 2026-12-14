@@ -20,6 +20,8 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     WEB_URL,
     TRUST_PROXY: false,
     LOGIN_RATE_LIMIT: 100,
+    OLLAMA_URL: "http://127.0.0.1:1/v1",
+    EMBEDDINGS_FAKE: true,
     ...overrides,
   };
 }
@@ -39,7 +41,7 @@ export class LogCapture extends Writable {
 /** Servidor com banco temporário próprio (um por arquivo de teste). */
 export function useTestServer(
   overrides: Partial<Env> = {},
-  deps: Pick<ServerDeps, "playgroundPingMs"> = {},
+  deps: Pick<ServerDeps, "playgroundPingMs" | "embedderFor"> = {},
 ) {
   const t = useTestDb();
   const logs = new LogCapture();

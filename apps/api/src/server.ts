@@ -1,6 +1,7 @@
 import type { Writable } from "node:stream";
 import type { MasterKeys } from "@botbot/core";
 import type { Db } from "@botbot/db";
+import type { Embedder } from "@botbot/knowledge";
 import cors from "@fastify/cors";
 import Fastify, {
   type FastifyError,
@@ -27,6 +28,8 @@ export type ServerDeps = {
   logStream?: Writable;
   /** Intervalo do `: ping` da janela de teste (padrão 15 s; menor nos testes). */
   playgroundPingMs?: number;
+  /** Troca o resolvedor de embeddings do workspace (testes). */
+  embedderFor?: (workspaceId: string) => Promise<Embedder>;
 };
 
 /** Monta o servidor sem ler `process.env`: tudo chega por `deps`. */
@@ -74,6 +77,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     db,
     keys: deps.keys,
     env,
+    ...(deps.embedderFor ? { embedderFor: deps.embedderFor } : {}),
     ...(deps.playgroundPingMs !== undefined ? { pingIntervalMs: deps.playgroundPingMs } : {}),
   });
 

@@ -34,8 +34,21 @@ const EnvSchema = z
       }),
     /** Tentativas de login por IP por minuto. */
     LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(5),
+    OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
+    /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
+    EMBEDDINGS_FAKE: z
+      .string()
+      .optional()
+      .transform((v) => v === "1"),
   })
   .superRefine((env, ctx) => {
+    if (env.EMBEDDINGS_FAKE && env.NODE_ENV !== "test") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["EMBEDDINGS_FAKE"],
+        message: "só é aceito com NODE_ENV=test",
+      });
+    }
     if (env.NODE_ENV === "production" && !env.SETUP_TOKEN) {
       ctx.addIssue({
         code: "custom",

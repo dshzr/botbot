@@ -18,9 +18,16 @@ export {
   searchKnowledge,
 } from "./search.ts";
 export {
+  FAQ_TOOL_NAME,
+  FAQ_UNAVAILABLE_WARNING,
+  prepareKnowledge,
+  type TurnKnowledge,
+} from "./turn-knowledge.ts";
+export {
   type Chunk,
   ExtractError,
   type ExtractErrorCode,
   estimateTokens,
   type Section,
 } from "./types.ts";
+export { type WorkspaceEmbedderDeps, workspaceEmbedder } from "./workspace-embedder.ts";
