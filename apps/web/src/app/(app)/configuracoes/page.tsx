@@ -1,4 +1,4 @@
-import { ChevronRight, Cpu, UserRound } from "lucide-react";
+import { ChevronRight, Cpu, Network, UserRound } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
@@ -17,6 +17,12 @@ const ITENS = [
     titulo: "Provedores de IA",
     detalhe: "Chaves do OpenRouter, Anthropic, OpenAI, Google e compatíveis",
     icone: Cpu,
+  },
+  {
+    href: "/configuracoes/embeddings",
+    titulo: "Embeddings",
+    detalhe: "Modelo que indexa o FAQ para a busca e progresso da reindexação",
+    icone: Network,
   },
 ];
 

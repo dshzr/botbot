@@ -69,7 +69,17 @@ export type PlaygroundBody = {
   override?: { providerId: string; model: string };
 };
 
+/** Trecho do FAQ usado no turno (evento `knowledge`). */
+export type KnowledgeHit = {
+  sourceTitle: string;
+  page: number | null;
+  score: number;
+  preview: string;
+};
+export type TurnKnowledge = { hits: KnowledgeHit[]; warning: string | null };
+
 export type PlaygroundEvent =
+  | { type: "knowledge"; knowledge: TurnKnowledge }
   | { type: "step"; step: TurnStep }
   | { type: "reply"; reply: TurnReply }
   | { type: "usage"; usage: TurnUsage }
@@ -194,6 +204,17 @@ export async function streamPlayground(
     for await (const { event, data } of readSse(res.body)) {
       const payload = parseJson(data);
       switch (event) {
+        case "knowledge": {
+          const k = payload as { hits?: unknown; warning?: unknown } | null;
+          opts.onEvent({
+            type: "knowledge",
+            knowledge: {
+              hits: Array.isArray(k?.hits) ? (k.hits as KnowledgeHit[]) : [],
+              warning: typeof k?.warning === "string" ? k.warning : null,
+            },
+          });
+          break;
+        }
         case "step":
           opts.onEvent({ type: "step", step: payload as TurnStep });
           break;

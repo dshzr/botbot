@@ -103,22 +103,22 @@ export function knowledgeService(
     }
   }
 
+  async function faqCounts(faqId: string) {
+    const sources = await sc.knowledgeSources.listFor(faqId);
+    return {
+      entryCount: (await sc.faqEntries.listFor(faqId)).length,
+      sourceCount: sources.length,
+      errorCount: sources.filter((s) => s.status === "erro").length,
+    };
+  }
+
   return {
     listFaqs: async (q?: string) => {
       const rows = await sc.faqs.list(q);
-      return Promise.all(
-        rows.map(async (faq) => ({
-          faq,
-          entryCount: (await sc.faqEntries.listFor(faq.id)).length,
-          sourceCount: (await sc.knowledgeSources.listFor(faq.id)).length,
-        })),
-      );
+      return Promise.all(rows.map(async (faq) => ({ faq, ...(await faqCounts(faq.id)) })));
     },
 
-    faqCounts: async (faqId: string) => ({
-      entryCount: (await sc.faqEntries.listFor(faqId)).length,
-      sourceCount: (await sc.knowledgeSources.listFor(faqId)).length,
-    }),
+    faqCounts,
 
     /** Apaga o FAQ (o banco leva entradas, fontes e pedaços) e os arquivos das fontes. */
     removeFaq: async (faqId: string) => {

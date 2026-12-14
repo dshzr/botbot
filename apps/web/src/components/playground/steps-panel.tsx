@@ -1,9 +1,17 @@
 "use client";
 
 import { cn } from "cn";
-import { ChevronRight, CircleAlert, Clock, Cpu, LoaderCircle, Wrench } from "lucide-react";
+import {
+  BookOpenText,
+  ChevronRight,
+  CircleAlert,
+  Clock,
+  Cpu,
+  LoaderCircle,
+  Wrench,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import type { TurnStep, TurnUsage } from "@/lib/playground";
+import type { TurnKnowledge, TurnStep, TurnUsage } from "@/lib/playground";
 
 export type TurnInfo = {
   id: string;
@@ -12,6 +20,8 @@ export type TurnInfo = {
   prompt: string;
   status: "running" | "done" | "error" | "aborted";
   steps: TurnStep[];
+  /** Trechos do FAQ do turno; `null` quando o atendente não tem FAQ. */
+  knowledge: TurnKnowledge | null;
   usage: TurnUsage | null;
   durationMs: number | null;
 };
@@ -87,6 +97,43 @@ function StepRow({ step }: { step: TurnStep }) {
   );
 }
 
+function KnowledgeBlock({ knowledge }: { knowledge: TurnKnowledge }) {
+  return (
+    <section className="mt-2 border-t border-border/70 pt-3" aria-label="Trechos do FAQ">
+      <h4 className="mb-1.5 flex items-center gap-1.5 text-caption font-semibold tracking-wide text-muted-foreground uppercase">
+        <BookOpenText className="size-3.5" aria-hidden="true" />
+        Trechos do FAQ
+      </h4>
+      {knowledge.warning ? (
+        <p className="text-footnote text-destructive">{knowledge.warning}</p>
+      ) : null}
+      {knowledge.hits.length > 0 ? (
+        <ul className="space-y-2">
+          {knowledge.hits.map((hit, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: lista fixa por turno.
+            <li key={i} className="rounded-[10px] bg-muted px-3 py-2 text-footnote">
+              <p className="flex items-center gap-2 font-medium">
+                <span className="min-w-0 flex-1 truncate">
+                  {hit.sourceTitle}
+                  {hit.page !== null ? ` · p. ${hit.page}` : ""}
+                </span>
+                <span className="shrink-0 text-muted-foreground tabular-nums">
+                  {hit.score.toLocaleString("pt-BR", { maximumFractionDigits: 3 })}
+                </span>
+              </p>
+              <p className="mt-1 break-words whitespace-pre-wrap text-muted-foreground">
+                {hit.preview}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : knowledge.warning ? null : (
+        <p className="text-footnote text-muted-foreground">Nenhum trecho encontrado.</p>
+      )}
+    </section>
+  );
+}
+
 function TurnCard({ turn }: { turn: TurnInfo }) {
   const { usage } = turn;
   return (
@@ -118,6 +165,8 @@ function TurnCard({ turn }: { turn: TurnInfo }) {
       ) : turn.status !== "running" ? (
         <p className="mt-1.5 text-footnote text-muted-foreground">Nenhuma ferramenta chamada.</p>
       ) : null}
+
+      {turn.knowledge ? <KnowledgeBlock knowledge={turn.knowledge} /> : null}
 
       {usage || turn.durationMs !== null ? (
         <dl className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border/70 pt-3 text-footnote">

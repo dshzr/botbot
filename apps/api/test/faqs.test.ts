@@ -41,7 +41,18 @@ describe("FAQs", () => {
     const created = await req({ method: "POST", url: "/api/faqs", payload: { name: "Vendas" } });
     expect(created.statusCode).toBe(201);
     const faq = created.json();
-    expect(faq).toMatchObject({ name: "Vendas", entryCount: 0, sourceCount: 0 });
+    expect(faq).toMatchObject({
+      name: "Vendas",
+      entryCount: 0,
+      sourceCount: 0,
+      errorCount: 0,
+    });
+
+    const sc = scoped(s.db(), o.workspaceId());
+    await sc.knowledgeSources.insert({ faqId: faq.id, kind: "url", title: "a", status: "erro" });
+    await sc.knowledgeSources.insert({ faqId: faq.id, kind: "url", title: "b", status: "pronto" });
+    const counted = (await req({ method: "GET", url: "/api/faqs?q=vend" })).json();
+    expect(counted[0]).toMatchObject({ sourceCount: 2, errorCount: 1 });
 
     await req({ method: "POST", url: "/api/faqs", payload: { name: "Suporte" } });
     const found = (await req({ method: "GET", url: "/api/faqs?q=vend" })).json();

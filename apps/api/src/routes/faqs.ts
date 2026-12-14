@@ -31,7 +31,7 @@ export async function faqRoutes(
 
   const toFaq = (
     faq: { id: string; name: string; updatedAt: Date },
-    counts: { entryCount: number; sourceCount: number },
+    counts: { entryCount: number; sourceCount: number; errorCount: number },
   ) => ({ id: faq.id, name: faq.name, ...counts, updatedAt: faq.updatedAt });
 
   const toEntry = (e: {
@@ -60,7 +60,7 @@ export async function faqRoutes(
     const body = z.object({ name: Name }).safeParse(request.body);
     if (!body.success) return invalidBody(reply, issuesOf(body.error));
     const faq = await sc(request.ctx.workspaceId).faqs.insert({ name: body.data.name });
-    return reply.code(201).send(toFaq(faq, { entryCount: 0, sourceCount: 0 }));
+    return reply.code(201).send(toFaq(faq, { entryCount: 0, sourceCount: 0, errorCount: 0 }));
   });
 
   app.get("/api/faqs/:id", async (request, reply) => {

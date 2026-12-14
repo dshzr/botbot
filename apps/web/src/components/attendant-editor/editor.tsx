@@ -247,7 +247,7 @@ export function AttendantEditor({
         <div className="min-w-0">
           {section === "prompt" ? <PromptSection {...props} /> : null}
           {section === "ferramentas" ? <ToolsSection {...props} /> : null}
-          {section === "conhecimento" ? <KnowledgeSection /> : null}
+          {section === "conhecimento" ? <KnowledgeSection {...props} /> : null}
           {section === "caixas" ? <InboxesSection /> : null}
           {section === "modelo" ? <ModelSection {...props} providers={providers} /> : null}
           {section === "multimodal" ? <MultimodalSection {...props} /> : null}

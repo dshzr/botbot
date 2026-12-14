@@ -223,7 +223,16 @@ export function Playground({
     setNotReady(false);
     setTurns((ts) => [
       ...ts,
-      { id: turnId, number, prompt, status: "running", steps: [], usage: null, durationMs: null },
+      {
+        id: turnId,
+        number,
+        prompt,
+        status: "running",
+        steps: [],
+        knowledge: null,
+        usage: null,
+        durationMs: null,
+      },
     ]);
     const patchTurn = (change: (t: TurnInfo) => TurnInfo) =>
       setTurns((ts) => ts.map((t) => (t.id === turnId ? change(t) : t)));
@@ -244,7 +253,9 @@ export function Playground({
           signal: handle.controller.signal,
           onEvent: (event) => {
             if (handle.controller.signal.aborted) return;
-            if (event.type === "step") {
+            if (event.type === "knowledge") {
+              patchTurn((t) => ({ ...t, knowledge: event.knowledge }));
+            } else if (event.type === "step") {
               patchTurn((t) => ({ ...t, steps: [...t.steps, event.step] }));
             } else if (event.type === "usage") {
               patchTurn((t) => ({ ...t, usage: event.usage }));

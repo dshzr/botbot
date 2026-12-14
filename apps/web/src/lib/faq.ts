@@ -5,6 +5,7 @@ export type FaqSummary = {
   name: string;
   entryCount: number;
   sourceCount: number;
+  errorCount: number;
   updatedAt: string;
 };
 
