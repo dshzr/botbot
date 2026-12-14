@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultAttendantConfig } from "@botbot/core";
@@ -433,6 +441,35 @@ describe("listModels e testConnection", () => {
     expect(readdirSync(tmpRoot)).toEqual([]);
   });
 
+  it("listModels com CLI que trava: tempo esgotado, processo morto e pasta apagada", async () => {
+    const pidFile = join(root, "hang-claude.pid");
+    rmSync(pidFile, { force: true });
+    const hang = join(root, "hang-claude.sh");
+    writeFileSync(hang, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 600\n`, { mode: 0o755 });
+    // `query` real do Agent SDK com um `claude` falso que nunca responde ao protocolo de controle.
+    const p = claudeSubscriptionProvider({
+      dirs: { claude: claudeDir },
+      bin: hang,
+      cli,
+      tmpRoot,
+      listModelsTimeoutMs: 500,
+    });
+    await expect(p.listModels()).rejects.toThrow(/tempo esgotado/);
+    expect(existsSync(pidFile)).toBe(true);
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 100 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(alive()).toBe(false);
+    expect(readdirSync(tmpRoot).filter((n) => n.startsWith("botbot-claude-"))).toEqual([]);
+  }, 15_000);
+
   it("testConnection usa authStatus", async () => {
     const mk = (loggedIn: boolean) =>
       claudeSubscriptionProvider({
@@ -473,6 +510,15 @@ echo "$ANTHROPIC_API_KEY|$HOME" > "$CLAUDE_CONFIG_DIR/env.txt"; exit 2
     writeFileSync(join(claudeDir, "ok"), "");
     expect(await c.authStatus()).toEqual({ loggedIn: true, account: "x@y.z" });
     expect(readdirSync(tmpRoot)).toEqual([]);
+  });
+
+  it("cria o tmpRoot que ainda não existe", async () => {
+    const missing = join(root, "nao-existe", "tmp");
+    rmSync(join(root, "nao-existe"), { recursive: true, force: true });
+    expect(await claudeCli({ bin, configDir: claudeDir, tmpRoot: missing }).version()).toBe(
+      "9.9.9 (Claude Code)",
+    );
+    expect(readdirSync(missing)).toEqual([]);
   });
 
   it("falha do binário (sem JSON) é erro", async () => {

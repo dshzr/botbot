@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +58,9 @@ function run(bin: string, args: string[], env: Record<string, string>): Promise<
 /** Roda o `claude` com o ambiente da lista de permissão e um `HOME` vazio e descartável. */
 export function claudeCli(opts: CliOptions): ClaudeCli {
   const exec = async (args: string[]): Promise<Run> => {
-    const home = await mkdtemp(join(opts.tmpRoot ?? tmpdir(), "botbot-claude-cli-"));
+    const tmpRoot = opts.tmpRoot ?? tmpdir();
+    await mkdir(tmpRoot, { recursive: true });
+    const home = await mkdtemp(join(tmpRoot, "botbot-claude-cli-"));
     try {
       const env = buildEnv(process.env, { home, claudeConfigDir: opts.configDir });
       return await run(opts.bin ?? bundledClaudeBin(), args, env);

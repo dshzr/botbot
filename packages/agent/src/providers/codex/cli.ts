@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundledCodexBin } from "./bin.ts";
@@ -33,7 +33,9 @@ function run(bin: string, args: string[], env: Record<string, string>): Promise<
 /** Roda o `codex` com o ambiente da lista de permissão, `CODEX_HOME` isolado e `HOME` vazio. */
 export function codexCli(opts: CliOptions): CodexCli {
   const exec = async (args: string[]): Promise<Run> => {
-    const home = await mkdtemp(join(opts.tmpRoot ?? tmpdir(), "botbot-codex-cli-"));
+    const tmpRoot = opts.tmpRoot ?? tmpdir();
+    await mkdir(tmpRoot, { recursive: true });
+    const home = await mkdtemp(join(tmpRoot, "botbot-codex-cli-"));
     try {
       const env = buildEnv(process.env, { home, codexHome: opts.codexHome });
       return await run(opts.bin ?? bundledCodexBin(), args, env);

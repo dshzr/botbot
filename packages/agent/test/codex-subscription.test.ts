@@ -234,6 +234,24 @@ describe("assinatura do ChatGPT: autenticação", () => {
     expect(result.text).toBe("resposta pelo message_user");
   });
 
+  it("várias mensagens por message_user são unidas por linha em branco, na ordem", async () => {
+    const f = fake({ turn: "message_user", asyncTexts: ["primeira parte", "segunda parte"] });
+    const result = await provider(f.bin).runAttempt(request());
+    expect(result.text).toBe("primeira parte\n\nsegunda parte");
+  });
+
+  it("a resposta final tem precedência sobre as mensagens por message_user", async () => {
+    // A final chega no meio: uma mensagem assíncrona depois dela não pode substituí-la.
+    const f = fake({
+      turn: "message_user",
+      asyncTexts: ["antes da final", "depois da final"],
+      finalText: "resposta final",
+      finalAfter: 1,
+    });
+    const result = await provider(f.bin).runAttempt(request());
+    expect(result.text).toBe("resposta final");
+  });
+
   it("sem texto nenhum devolve vazio (o runTurn transforma em transferência)", async () => {
     const f = fake({ turn: "empty" });
     const result = await provider(f.bin).runAttempt(request());
@@ -345,6 +363,16 @@ describe("assinatura do ChatGPT: modelos e conexão", () => {
       ok: false,
       error: "A conta do ChatGPT não está conectada",
     });
+  });
+
+  it("a CLI cria o tmpRoot que ainda não existe", async () => {
+    const f = fake();
+    const missing = join(root, "nao-existe", "tmp");
+    rmSync(join(root, "nao-existe"), { recursive: true, force: true });
+    expect(await codexCli({ bin: f.bin, codexHome: codexDir, tmpRoot: missing }).version()).toBe(
+      "codex-cli 0.0.0-fake",
+    );
+    expect(readdirSync(missing)).toEqual([]);
   });
 
   it("a CLI informa a versão", async () => {

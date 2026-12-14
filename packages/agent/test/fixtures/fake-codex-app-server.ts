@@ -25,6 +25,12 @@ type Scenario = {
     | "message_user"
     | "empty";
   text?: string;
+  /** `message_user`: várias mensagens assíncronas, na ordem (no lugar de `text`). */
+  asyncTexts?: string[];
+  /** `message_user`: resposta final do turno (padrão: vazia). */
+  finalText?: string;
+  /** `message_user`: quantas mensagens assíncronas vêm antes da final (padrão: todas). */
+  finalAfter?: number;
   /** `model/list` nunca responde. */
   hangModels?: boolean;
   steps?: number;
@@ -168,23 +174,21 @@ async function runTurn(): Promise<void> {
   });
   if (mode === "hang") return;
   if (mode === "message_user" || mode === "empty") {
-    if (mode === "message_user") {
+    const asyncTexts =
+      mode === "message_user" ? (scenario.asyncTexts ?? [scenario.text ?? "via message_user"]) : [];
+    const finalAfter = scenario.finalAfter ?? asyncTexts.length;
+    asyncTexts.forEach((text, i) => {
+      if (i === finalAfter) say(scenario.finalText ?? "");
       notify({
         method: "item/completed",
         params: {
           threadId: THREAD,
           turnId: TURN,
-          item: {
-            type: "agentMessage",
-            id: "m-async",
-            text: scenario.text ?? "via message_user",
-            phase: null,
-            delivery: "async",
-          },
+          item: { type: "agentMessage", id: `m-async-${i}`, text, phase: null, delivery: "async" },
         },
       } as unknown as ServerNotification);
-    }
-    say("");
+    });
+    if (finalAfter >= asyncTexts.length) say(scenario.finalText ?? "");
     usage(10, 1);
     complete("completed");
     return;
