@@ -11,14 +11,20 @@ export default function AtendentesPage() {
   return (
     <>
       <PageHeader title="Atendentes IA" subtitle="Quem responde seus clientes, com suas regras." />
-      <EmptyState icon={Bot} title="Nenhum atendente ainda">
+      <EmptyState
+        icon={Bot}
+        title="Nenhum atendente ainda"
+        action={
+          <Link
+            href="/configuracoes/provedores"
+            className={buttonVariants({ variant: "secondary" })}
+          >
+            Configurar provedores de IA
+          </Link>
+        }
+      >
         Comece cadastrando um provedor de IA. Depois você cria o primeiro atendente aqui.
       </EmptyState>
-      <div className="mt-6 flex justify-center">
-        <Link href="/configuracoes/provedores" className={buttonVariants({ variant: "secondary" })}>
-          Configurar provedores de IA
-        </Link>
-      </div>
     </>
   );
 }

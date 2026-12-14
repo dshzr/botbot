@@ -78,6 +78,9 @@ export async function apiFetch<T>(
   init: ApiInit = {},
   fetcher: Fetcher = fetch,
 ): Promise<T> {
+  // Só a API do Botbot, sempre relativa: nada de URL absoluta (o cookie iria junto para outro host).
+  if (!path.startsWith("/api/"))
+    throw new Error(`apiFetch: caminho deve começar com /api/ (${path})`);
   const { body, redirectOn401 = true, headers, ...rest } = init;
   const h = new Headers(headers);
   let payload: BodyInit | undefined;

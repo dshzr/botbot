@@ -91,6 +91,19 @@ describe("apiFetch", () => {
     expect(toLogin).toHaveBeenCalledTimes(1);
   });
 
+  it("recusa caminho fora de /api/ (inclusive URL absoluta) sem chamar o fetch", async () => {
+    for (const path of [
+      "https://evil.example/api/me",
+      "//evil.example/api/me",
+      "/apix",
+      "api/me",
+    ]) {
+      const f = fakeFetch(json(200, {}));
+      await expect(apiFetch(path, {}, f.fn)).rejects.toThrow(/\/api\//);
+      expect(f.calls).toHaveLength(0);
+    }
+  });
+
   it("erro desconhecido usa o texto padrão", () => {
     expect(errorMessage(new Error("x"), "padrão")).toBe("padrão");
     expect(errorMessage(new ApiError(418, "teapot"), "padrão")).toBe("padrão");

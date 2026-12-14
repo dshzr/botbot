@@ -7,13 +7,27 @@ import {
   OctagonXIcon,
   TriangleAlertIcon,
 } from "lucide-react";
+import { useSyncExternalStore } from "react";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
 
-// Toast de vidro (iOS 27): segue o tema do sistema/`data-tema`, no topo, raio 22px, ícones coloridos.
+// Tema do app: `data-tema` no <html> (claro/escuro) ou, sem ele, o do sistema.
+function subscribeTema(onChange: () => void) {
+  const obs = new MutationObserver(onChange);
+  obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-tema"] });
+  return () => obs.disconnect();
+}
+
+function temaDoApp(): ToasterProps["theme"] {
+  const t = document.documentElement.dataset.tema;
+  return t === "escuro" ? "dark" : t === "claro" ? "light" : "system";
+}
+
+// Toast de vidro (iOS 27): segue o `data-tema` do app (ou o sistema), no topo, raio 22px, ícones coloridos.
 const Toaster = ({ ...props }: ToasterProps) => {
+  const theme = useSyncExternalStore(subscribeTema, temaDoApp, () => "system" as const);
   return (
     <Sonner
-      theme="system"
+      theme={theme}
       position="top-center"
       className="toaster group"
       icons={{

@@ -33,6 +33,7 @@ export type ServerDeps = {
 export function buildServer(deps: ServerDeps): FastifyInstance {
   const { db, env } = deps;
   // Desligado por padrão: `request.ip` é o IP da conexão (ver TRUST_PROXY em env.ts).
+  // Número de saltos: com 1, `request.ip` é a entrada mais à direita do X-Forwarded-For.
   const hops = env.TRUST_PROXY;
   const trustProxy: FastifyServerOptions["trustProxy"] =
     typeof hops === "number" ? (_addr: string, i: number) => i < hops : hops;

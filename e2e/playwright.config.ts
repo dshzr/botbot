@@ -9,6 +9,7 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 15_000 },
   reporter: [["list"]],
+  globalTeardown: "./global-teardown.ts",
   outputDir: "./test-results",
   use: {
     baseURL: E2E_WEB_URL,
@@ -28,7 +29,8 @@ export default defineConfig({
     {
       command: "pnpm --filter @botbot/web exec next dev --port 3200",
       url: `${E2E_WEB_URL}/api/setup`,
-      env: { API_URL: E2E_API_URL, NEXT_TELEMETRY_DISABLED: "1" },
+      // `next dev` já liga a reescrita /api/* (só fora de produção); DEV_API_PROXY deixa explícito.
+      env: { API_URL: E2E_API_URL, DEV_API_PROXY: "1", NEXT_TELEMETRY_DISABLED: "1" },
       reuseExistingServer: false,
       timeout: 120_000,
     },

@@ -58,8 +58,9 @@ describe("validação do ambiente", () => {
     expect(dev.LOGIN_RATE_LIMIT).toBe(5);
   });
 
-  it("TRUST_PROXY aceita true, número e lista", () => {
-    expect(loadEnv({ ...base(), TRUST_PROXY: "true" }).TRUST_PROXY).toBe(true);
+  it("TRUST_PROXY aceita número de saltos e lista; `true` (confiar em tudo) é recusado", () => {
+    expect(() => loadEnv({ ...base(), TRUST_PROXY: "true" })).toThrow(/TRUST_PROXY/);
+    expect(loadEnv({ ...base(), TRUST_PROXY: "0" }).TRUST_PROXY).toBe(false);
     expect(loadEnv({ ...base(), TRUST_PROXY: "1" }).TRUST_PROXY).toBe(1);
     expect(loadEnv({ ...base(), TRUST_PROXY: "10.0.0.0/8, 127.0.0.1" }).TRUST_PROXY).toEqual([
       "10.0.0.0/8",

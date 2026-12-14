@@ -12,16 +12,20 @@ const EnvSchema = z
     /** Exigido no `POST /api/setup` (header `x-setup-token`). Obrigatório em produção. */
     SETUP_TOKEN: z.string().min(16, "SETUP_TOKEN: use ao menos 16 caracteres").optional(),
     /**
-     * `trustProxy` do Fastify: vazio/false = desligado (padrão), `true`, número de saltos ou
-     * lista de IPs/CIDRs separados por vírgula. Só ligar atrás de um proxy que reescreve o XFF.
+     * `trustProxy` do Fastify como **número de saltos** confiáveis (ou lista de IPs/CIDRs dos
+     * proxies). Vazio/`0`/`false` = desligado (padrão: `request.ip` é o IP da conexão). Em
+     * produção, atrás do proxy reverso que roteia `/api/*` direto para a API: `1` — confia só
+     * no proxy imediato e usa a entrada mais à direita do X-Forwarded-For. `true` ("confiar em
+     * tudo", pegaria a entrada mais à esquerda, que o cliente forja) é recusado.
+     * Ver docs/operacao/topologia.md.
      */
     TRUST_PROXY: z
       .string()
       .optional()
-      .transform((v): boolean | number | string[] => {
+      .refine((v) => v?.trim() !== "true", "use o número de saltos (ex.: 1), não true")
+      .transform((v): false | number | string[] => {
         const s = v?.trim() ?? "";
-        if (s === "" || s === "false") return false;
-        if (s === "true") return true;
+        if (s === "" || s === "false" || s === "0") return false;
         if (/^\d+$/.test(s)) return Number(s);
         return s
           .split(",")
