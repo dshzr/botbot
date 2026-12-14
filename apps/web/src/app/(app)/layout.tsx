@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AppSidebar, MobileTopBar, TabBar } from "@/components/app-sidebar";
+import { TimeZoneProvider } from "@/components/time-zone";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { getIdentity, getTema } from "@/lib/server-api";
 
@@ -14,7 +15,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <main className="min-w-0 flex-1">
         <div className="mx-auto w-full max-w-(--page-max-width) px-5 pt-4 pb-28 md:px-10 md:pt-12 md:pb-12">
           <MobileTopBar tema={tema} />
-          {children}
+          <TimeZoneProvider timeZone={identity.workspace.timezone}>{children}</TimeZoneProvider>
         </div>
       </main>
       <TabBar />

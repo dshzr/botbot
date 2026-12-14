@@ -44,22 +44,37 @@ export const STATUS_LABEL: Record<AttendantStatus, string> = {
   paused: "Pausado",
 };
 
-const TIME_ZONE = "America/Sao_Paulo";
+/** Fuso usado quando o workspace não informa um (ou informa um inválido). */
+export const DEFAULT_TIME_ZONE = "America/Sao_Paulo";
 
-const dateTime = new Intl.DateTimeFormat("pt-BR", {
-  timeZone: TIME_ZONE,
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const formatters = new Map<string, Intl.DateTimeFormat>();
 
-/** Data e hora no fuso padrão; `null` → "Nunca". */
-export function formatDateTime(iso: string | null): string {
+function dateTimeFormat(timeZone: string): Intl.DateTimeFormat {
+  let f = formatters.get(timeZone);
+  if (!f) {
+    try {
+      f = new Intl.DateTimeFormat("pt-BR", {
+        timeZone,
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      // Fuso desconhecido pelo Intl.
+      return dateTimeFormat(DEFAULT_TIME_ZONE);
+    }
+    formatters.set(timeZone, f);
+  }
+  return f;
+}
+
+/** Data e hora no fuso do workspace (`/api/me`); `null` → "Nunca". */
+export function formatDateTime(iso: string | null, timeZone: string = DEFAULT_TIME_ZONE): string {
   if (!iso) return "Nunca";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "—" : dateTime.format(d);
+  return Number.isNaN(d.getTime()) ? "—" : dateTimeFormat(timeZone).format(d);
 }
 
 const compact = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 0 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { Cpu, Plus, Trash2, Zap } from "lucide-react";
+import { Cpu, Pencil, Plus, Trash2, Zap } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -40,6 +40,7 @@ export function ProvidersView({ providers }: { providers: Provider[] }) {
   const [adding, setAdding] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Provider | null>(null);
+  const [editing, setEditing] = useState<Provider | null>(null);
 
   async function test(p: Provider) {
     setTesting(p.id);
@@ -135,6 +136,10 @@ export function ProvidersView({ providers }: { providers: Provider[] }) {
                       <Zap data-icon="inline-start" />
                       {testing === p.id ? "Testando…" : "Testar"}
                     </Button>
+                    <Button variant="ghost" size="sm" onClick={() => setEditing(p)}>
+                      <Pencil data-icon="inline-start" />
+                      Editar
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon-sm"
@@ -167,6 +172,28 @@ export function ProvidersView({ providers }: { providers: Provider[] }) {
               router.refresh();
             }}
           />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Editar provedor</DialogTitle>
+            <DialogDescription>
+              A chave atual não é mostrada. Deixe o campo vazio para mantê-la.
+            </DialogDescription>
+          </DialogHeader>
+          {editing ? (
+            <ProviderForm
+              key={editing.id}
+              provider={editing}
+              onSaved={(p) => {
+                toast.success(`${p.name} atualizado`);
+                setEditing(null);
+                router.refresh();
+              }}
+            />
+          ) : null}
         </DialogContent>
       </Dialog>
 

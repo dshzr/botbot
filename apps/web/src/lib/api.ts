@@ -130,6 +130,8 @@ export function errorMessage(err: unknown, fallback = "Algo deu errado. Tente de
       return "Confira os campos destacados.";
     case "base_url_not_allowed":
       return "Esse endereço não é permitido.";
+    case "secret_required_on_baseurl_change":
+      return "Ao trocar a URL base, digite a chave de API de novo: a chave guardada não é enviada para outro endereço.";
     case "provider_not_allowed":
       return "Esse tipo de provedor não está disponível.";
     case "not_found":

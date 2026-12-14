@@ -4,6 +4,7 @@ import { Eye, History, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
+import { useTimeZone } from "@/components/time-zone";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,6 +39,7 @@ export function VersionsSection({
   dirty: boolean;
   onRestored: (detail: AttendantDetail) => void;
 }) {
+  const timeZone = useTimeZone();
   const [versions, setVersions] = useState<AttendantVersion[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [restoring, setRestoring] = useState<AttendantVersion | null>(null);
@@ -119,7 +121,7 @@ export function VersionsSection({
                     {current ? <Badge variant="ok">Atual</Badge> : null}
                   </p>
                   <p className="truncate text-footnote text-muted-foreground">
-                    {formatDateTime(v.createdAt)} · por {author(v.createdBy)}
+                    {formatDateTime(v.createdAt, timeZone)} · por {author(v.createdBy)}
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1">
@@ -146,7 +148,7 @@ export function VersionsSection({
             <DialogTitle>Versão {viewing?.number}</DialogTitle>
             <DialogDescription>
               {viewing
-                ? `${formatDateTime(viewing.createdAt)} · por ${author(viewing.createdBy)}`
+                ? `${formatDateTime(viewing.createdAt, timeZone)} · por ${author(viewing.createdBy)}`
                 : null}
             </DialogDescription>
           </DialogHeader>

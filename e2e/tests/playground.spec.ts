@@ -135,3 +135,29 @@ test("conversa com o atendente, mostra os passos e avisa quando falta modelo", a
   await expect(page).toHaveURL(new RegExp(`/atendentes/${semModelo.id}#modelo$`));
   await expect(page.getByLabel("Provedor", { exact: true })).toBeVisible();
 });
+
+test("lista de modelos do provedor falha → o ID do modelo do teste pode ser digitado", async ({
+  page,
+}) => {
+  await signIn(page);
+  // Servidor inexistente (porta fechada): a lista de modelos falha e o turno também.
+  const prov = await page.request.post("/api/providers", {
+    data: {
+      kind: "openai_compatible",
+      name: "Servidor fora do ar",
+      baseUrl: "http://127.0.0.1:9/v1",
+    },
+  });
+  expect(prov.status()).toBe(201);
+  const dora = await createAttendant(page, "Dora Teste");
+
+  await page.goto(`/atendentes/${dora.id}/testar`);
+  await page.getByLabel("Provedor do teste").selectOption({ label: "Servidor fora do ar" });
+  const modelField = page.getByRole("textbox", { name: "Modelo do teste" });
+  await expect(modelField).toBeVisible();
+  await expect(modelField).toHaveAttribute("placeholder", "Digite o ID do modelo");
+  await modelField.fill("modelo-digitado");
+  await send(page, "oi");
+  // O turno roda com o ID digitado; o modelo não responde → resposta padrão e aviso de erro.
+  await expect(page.getByText(/O modelo não respondeu/)).toBeVisible();
+});

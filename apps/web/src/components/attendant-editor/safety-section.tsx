@@ -1,6 +1,6 @@
 "use client";
 
-import { Hand, ServerCrash } from "lucide-react";
+import { Hand, Info, ServerCrash } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -24,6 +24,17 @@ export function SafetySection({ draft, update, errors }: SectionProps) {
       <SectionHeader title="Segurança">
         Limites e o momento de chamar uma pessoa. O horário de atendimento fica na caixa de entrada.
       </SectionHeader>
+      <p
+        role="note"
+        className="mb-6 flex gap-2.5 rounded-(--radius-card) bg-muted/60 px-4 py-3 text-footnote text-muted-foreground"
+      >
+        <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
+        <span>
+          Passar para humano (pedido do contato, palavras-chave, respostas “não sei”, falha de
+          ferramenta) e o limite por hora valem nas conversas dos canais, que chegam num próximo
+          plano. A janela de teste não simula essas regras.
+        </span>
+      </p>
       <div className="space-y-8">
         <Group label="Limites">
           <FormField

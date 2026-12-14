@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { AttendantAvatar } from "@/components/attendant-avatar";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { useTimeZone } from "@/components/time-zone";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -70,6 +71,7 @@ export function AttendantsView({
   initial: AttendantSummary[];
   hasProviders: boolean;
 }) {
+  const timeZone = useTimeZone();
   const [items, setItems] = useState(initial);
   const [q, setQ] = useState("");
   const [view, setView] = useState<View>("lista");
@@ -248,7 +250,7 @@ export function AttendantsView({
                       </Badge>
                     </TableCell>
                     <TableCell className="hidden text-muted-foreground sm:table-cell">
-                      {formatDateTime(a.lastMessageAt)}
+                      {formatDateTime(a.lastMessageAt, timeZone)}
                     </TableCell>
                     <TableCell className="pr-5 text-right">
                       <div className="flex justify-end gap-1">
@@ -309,7 +311,7 @@ export function AttendantsView({
                       {a.name}
                     </Link>
                     <p className="text-footnote text-muted-foreground">
-                      Última mensagem: {formatDateTime(a.lastMessageAt)}
+                      Última mensagem: {formatDateTime(a.lastMessageAt, timeZone)}
                     </p>
                   </div>
                   <div className="flex items-center justify-between gap-2">

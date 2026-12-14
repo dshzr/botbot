@@ -1,6 +1,7 @@
 "use client";
 
 import { useModels } from "@/components/attendant-editor/model-picker";
+import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import type { Provider } from "@/lib/providers";
 
@@ -53,7 +54,20 @@ export function PlaygroundModelPicker({
           </NativeSelectOption>
         ))}
       </NativeSelect>
-      {custom ? (
+      {custom && state.status === "error" ? (
+        // A lista do provedor falhou: o ID do modelo pode ser digitado (como no editor).
+        <Input
+          aria-label="Modelo do teste"
+          title={`Não deu para listar os modelos: ${state.message}`}
+          placeholder="Digite o ID do modelo"
+          className="h-8 w-auto min-w-0 flex-1 font-mono text-sm sm:max-w-64 md:text-sm"
+          spellCheck={false}
+          autoComplete="off"
+          value={value.model}
+          disabled={disabled}
+          onChange={(e) => onChange({ providerId: value.providerId, model: e.target.value.trim() })}
+        />
+      ) : custom ? (
         <NativeSelect
           size="sm"
           aria-label="Modelo do teste"
@@ -63,11 +77,7 @@ export function PlaygroundModelPicker({
           onChange={(e) => onChange({ providerId: value.providerId, model: e.target.value })}
         >
           <NativeSelectOption value="">
-            {state.status === "loading"
-              ? "Carregando modelos…"
-              : state.status === "error"
-                ? "Não deu para listar os modelos"
-                : "Escolha o modelo"}
+            {state.status === "loading" ? "Carregando modelos…" : "Escolha o modelo"}
           </NativeSelectOption>
           {models.map((m) => (
             <NativeSelectOption key={m.id} value={m.id}>

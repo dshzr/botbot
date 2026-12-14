@@ -116,6 +116,87 @@ test("dono configura, sai, entra e cadastra o OpenRouter sem a chave vazar", asy
   }
 });
 
+test("edita o provedor: renomeia e troca a chave sem vazar; atendente continua ligado", async ({
+  page,
+}) => {
+  const NEW_KEY = "sk-or-nova-chave-5678";
+  await page.goto("/entrar");
+  await page.getByLabel("E-mail").fill(OWNER.email);
+  await page.getByLabel("Senha").fill(OWNER.password);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page).toHaveURL(/\/atendentes$/);
+
+  // Atendente que usa o provedor (criado pela API e apagado no fim: os outros specs começam
+  // sem atendentes).
+  const providers = (await (await page.request.get("/api/providers")).json()) as {
+    id: string;
+    name: string;
+  }[];
+  const providerId = providers.find((p) => p.name === "Meu OpenRouter")?.id;
+  expect(providerId).toBeTruthy();
+  const created = await page.request.post("/api/attendants", { data: { name: "Usa OpenRouter" } });
+  expect(created.status()).toBe(201);
+  const attendant = await created.json();
+  const config = {
+    ...attendant.config,
+    model: { ...attendant.config.model, providerId, model: "openai/gpt-4o-mini" },
+  };
+  const put = await page.request.put(`/api/attendants/${attendant.id}`, { data: { config } });
+  expect(put.status()).toBe(200);
+
+  await page.goto("/configuracoes/provedores");
+  let row = page.getByRole("row", { name: /Meu OpenRouter/ });
+  await row.getByRole("button", { name: "Editar" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Editar provedor" })).toBeVisible();
+  await expect(dialog.getByLabel("Nome")).toHaveValue("Meu OpenRouter");
+  // Campo da chave vazio, só com os 4 últimos como dica.
+  const secretField = dialog.getByLabel("Chave de API");
+  await expect(secretField).toHaveValue("");
+  await expect(secretField).toHaveAttribute("placeholder", "••••1234");
+
+  await dialog.getByLabel("Nome").fill("OpenRouter Principal");
+  await secretField.fill(NEW_KEY);
+  await dialog.getByRole("button", { name: "Salvar" }).click();
+  await expect(dialog).toBeHidden();
+
+  row = page.getByRole("row", { name: /OpenRouter Principal/ });
+  await expect(row).toContainText("••••5678");
+  await expect(page.getByRole("row", { name: /Meu OpenRouter/ })).toHaveCount(0);
+
+  const noKeys = async () => {
+    const html = await page.content();
+    expect(html).not.toContain(KEY);
+    expect(html).not.toContain(NEW_KEY);
+    const values = await page
+      .locator("input, textarea")
+      .evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+    expect(values.join("\n")).not.toContain(NEW_KEY);
+  };
+  await noKeys();
+  await page.reload();
+  await expect(page.getByRole("row", { name: /OpenRouter Principal/ })).toContainText("••••5678");
+  await noKeys();
+
+  // Editar de novo com o campo vazio mantém a chave.
+  await page
+    .getByRole("row", { name: /OpenRouter Principal/ })
+    .getByRole("button", { name: "Editar" })
+    .click();
+  await expect(dialog.getByLabel("Chave de API")).toHaveValue("");
+  await expect(dialog.getByLabel("Chave de API")).toHaveAttribute("placeholder", "••••5678");
+  await dialog.getByLabel("Nome").fill("Meu OpenRouter");
+  await dialog.getByRole("button", { name: "Salvar" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("row", { name: /Meu OpenRouter/ })).toContainText("••••5678");
+  await noKeys();
+
+  // O atendente continua apontando para o mesmo provedor.
+  const after = await (await page.request.get(`/api/attendants/${attendant.id}`)).json();
+  expect(after.config.model.providerId).toBe(providerId);
+  expect((await page.request.delete(`/api/attendants/${attendant.id}`)).status()).toBeLessThan(300);
+});
+
 test("Configurações → Conta altera nome, fuso e senha", async ({ page }) => {
   await page.goto("/entrar");
   await page.getByLabel("E-mail").fill(OWNER.email);
