@@ -72,7 +72,7 @@ test("conversa com o atendente, mostra os passos e avisa quando falta modelo", a
   await send(page, "#ferramenta:passar_para_humano");
   await expect(conversation(page).getByText("passaria para humano")).toBeVisible();
   await expect(stepsPanel(page)).toContainText("passar_para_humano");
-  // O histórico vai junto: a segunda resposta é do segundo turno.
+  // A resposta do primeiro turno continua na conversa depois do segundo.
   await expect(conversation(page).getByText("eco: olá", { exact: true })).toBeVisible();
 
   if (SCREENS) {
@@ -100,6 +100,18 @@ test("conversa com o atendente, mostra os passos e avisa quando falta modelo", a
   await page.getByRole("button", { name: "Nova conversa" }).click();
   await expect(conversation(page).getByText("Em que posso ajudar?")).toBeVisible();
   await expect(conversation(page).getByText("eco: olá", { exact: true })).toHaveCount(0);
+
+  // Modelo só para o teste: com o provedor e sem o modelo, não envia (e explica).
+  await page.getByLabel("Provedor do teste").selectOption({ label: "Provedor da janela de teste" });
+  await page.getByLabel("Mensagem", { exact: true }).fill("oi");
+  await expect(page.getByRole("button", { name: "Enviar", exact: true })).toBeDisabled();
+  await expect(
+    page.getByText("Escolha o modelo do teste nas opções acima para enviar."),
+  ).toBeVisible();
+  await page.getByLabel("Modelo do teste").selectOption({ label: "Eco (teste)" });
+  await page.getByRole("button", { name: "Enviar", exact: true }).click();
+  await expect(conversation(page).getByText("eco: oi", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Nova conversa" }).click();
 
   // O botão "Testar" do editor leva à mesma página.
   await page.goto(`/atendentes/${clara.id}`);

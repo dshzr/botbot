@@ -7,6 +7,8 @@ import { readSse } from "./sse";
 
 /** Limite de mensagens da API (`MAX_PLAYGROUND_MESSAGES`). */
 export const MAX_HISTORY_MESSAGES = 50;
+/** Caracteres por mensagem aceitos pela API (`MAX_MESSAGE_CHARS`). */
+export const MAX_MESSAGE_CHARS = 20_000;
 /** Imagens por mensagem aceitas pela API. */
 export const MAX_IMAGES_PER_MESSAGE = 4;
 /** Tamanho máximo de uma imagem anexada (antes de virar base64). */
@@ -76,33 +78,65 @@ export type PlaygroundEvent =
 /**
  * Conversa da página → mensagens da API: contato = o dono, atendente = respostas anteriores.
  * Erros e respostas vazias (encerrou sem despedida) ficam de fora; só as últimas
- * `MAX_HISTORY_MESSAGES`; imagens das mais novas para as mais antigas até o orçamento.
+ * `MAX_HISTORY_MESSAGES`, com o texto no limite da API. As imagens da mensagem atual (a
+ * última do contato) vão sempre; as do histórico entram uma a uma, da mais nova para a mais
+ * antiga, até o orçamento: daí para trás, nenhuma vai.
  */
-export function toApiMessages(entries: readonly ChatEntry[]): ApiMessage[] {
-  const messages: ApiMessage[] = [];
-  const images: (AttachedImage[] | undefined)[] = [];
+function plan(entries: readonly ChatEntry[]): { messages: ApiMessage[]; omitted: Set<string> } {
+  const all: { msg: ApiMessage; images: AttachedImage[] }[] = [];
   for (const e of entries) {
     if (e.kind === "contact") {
-      messages.push({ role: "contact", text: e.text, at: e.at });
-      images.push(e.images);
+      all.push({
+        msg: { role: "contact", text: e.text.slice(0, MAX_MESSAGE_CHARS), at: e.at },
+        images: e.images,
+      });
     } else if (e.kind === "reply" && e.text) {
-      messages.push({ role: "attendant", text: e.text, at: e.at });
-      images.push(undefined);
+      all.push({
+        msg: { role: "attendant", text: e.text.slice(0, MAX_MESSAGE_CHARS), at: e.at },
+        images: [],
+      });
     }
   }
-  const start = Math.max(0, messages.length - MAX_HISTORY_MESSAGES);
-  const recent = messages.slice(start);
+  const omitted = new Set<string>();
+  const start = Math.max(0, all.length - MAX_HISTORY_MESSAGES);
+  for (const { images } of all.slice(0, start)) for (const img of images) omitted.add(img.id);
+  const recent = all.slice(start);
+
+  const currentIndex = recent.findLastIndex((m) => m.msg.role === "contact");
   let budget = IMAGE_HISTORY_BUDGET;
+  let full = false;
   for (let i = recent.length - 1; i >= 0; i--) {
-    const own = images[start + i];
-    const msg = recent[i];
-    if (!own?.length || !msg) continue;
-    const size = own.reduce((n, img) => n + img.url.length, 0);
-    if (size > budget) continue;
-    budget -= size;
-    msg.images = own.map(({ url, mediaType }) => ({ url, mediaType }));
+    const item = recent[i];
+    if (!item?.images.length) continue;
+    const kept: AttachedImage[] = [];
+    if (i === currentIndex) {
+      kept.push(...item.images);
+      budget -= item.images.reduce((n, img) => n + img.url.length, 0);
+    } else {
+      for (let j = item.images.length - 1; j >= 0; j--) {
+        const img = item.images[j];
+        if (!img) continue;
+        if (!full && img.url.length <= budget) {
+          budget -= img.url.length;
+          kept.unshift(img);
+        } else {
+          full = true;
+          omitted.add(img.id);
+        }
+      }
+    }
+    if (kept.length) item.msg.images = kept.map(({ url, mediaType }) => ({ url, mediaType }));
   }
-  return recent;
+  return { messages: recent.map((m) => m.msg), omitted };
+}
+
+export function toApiMessages(entries: readonly ChatEntry[]): ApiMessage[] {
+  return plan(entries).messages;
+}
+
+/** Imagens que o próximo turno não manda ao modelo (orçamento ou fora do limite de histórico). */
+export function omittedImageIds(entries: readonly ChatEntry[]): Set<string> {
+  return plan(entries).omitted;
 }
 
 function parseJson(data: string): unknown {

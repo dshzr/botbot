@@ -57,6 +57,12 @@ describe("createSseParser", () => {
     ]);
   });
 
+  it("pedaço vazio entre o CR e o LF não quebra o CRLF", () => {
+    expect(parseAll(["data: 1\r", "", "\ndata: 2\r\n\r\n"])).toEqual([
+      { event: "message", data: "1\n2" },
+    ]);
+  });
+
   it("não emite bloco sem data nem o último bloco sem linha em branco", () => {
     expect(parseAll(["event: vazio\n\nevent: x\ndata: incompleto"])).toEqual([]);
   });

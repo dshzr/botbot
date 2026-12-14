@@ -5,6 +5,8 @@ import {
   type ContactEntry,
   IMAGE_HISTORY_BUDGET,
   MAX_HISTORY_MESSAGES,
+  MAX_MESSAGE_CHARS,
+  omittedImageIds,
   streamPlayground,
   toApiMessages,
 } from "./playground";
@@ -22,8 +24,8 @@ const reply = (id: string, text: string) =>
 const error = (id: string) =>
   ({ kind: "error", id, turnId: id, message: "falhou", retryable: true }) as ChatEntry;
 
-const img = (chars: number) => ({
-  id: "img",
+const img = (chars: number, id = "img") => ({
+  id,
   url: `data:image/png;base64,${"A".repeat(chars)}`,
   mediaType: "image/png",
   name: "x.png",
@@ -63,6 +65,51 @@ describe("toApiMessages", () => {
     ]);
     expect(out[0]?.images).toBeUndefined();
     expect(out[1]?.images).toEqual([{ url: img(big).url, mediaType: "image/png" }]);
+  });
+
+  it("sempre manda as imagens da mensagem atual, mesmo perto do orçamento", () => {
+    const near = IMAGE_HISTORY_BUDGET - 100;
+    const entries = [
+      contact("1", "antiga", [img(1000, "a")]),
+      contact("2", "atual", [img(near, "b")]),
+    ];
+    const out = toApiMessages(entries);
+    expect(out[1]?.images).toHaveLength(1);
+    expect(out[0]?.images).toBeUndefined();
+    expect(omittedImageIds(entries)).toEqual(new Set(["a"]));
+  });
+
+  it("tira imagens antigas uma a uma, da mais antiga para a mais nova", () => {
+    // Um quarto do orçamento cada (com folga para o prefixo `data:`).
+    const q = Math.floor((IMAGE_HISTORY_BUDGET - 200) / 4);
+    const entries = [
+      contact("1", "bem antiga", [img(q, "a1"), img(q, "a2")]),
+      reply("r1", "ok"),
+      contact("2", "antiga", [img(q, "b1"), img(q, "b2")]),
+      reply("r2", "ok"),
+      contact("3", "atual", [img(q, "c1")]),
+    ];
+    const out = toApiMessages(entries);
+    // Cabem 4 quartos: c1 (atual), b2, b1 e a2; a1 (a mais antiga) sai.
+    expect(out[4]?.images).toHaveLength(1);
+    expect(out[2]?.images).toHaveLength(2);
+    expect(out[0]?.images).toEqual([{ url: img(q).url, mediaType: "image/png" }]);
+    expect(omittedImageIds(entries)).toEqual(new Set(["a1"]));
+  });
+
+  it("imagens de mensagens fora do limite de histórico contam como não enviadas", () => {
+    const entries = [
+      contact("0", "fora", [img(10, "x")]),
+      ...Array.from({ length: MAX_HISTORY_MESSAGES }, (_, i) => contact(String(i + 1), "m")),
+    ];
+    expect(omittedImageIds(entries)).toEqual(new Set(["x"]));
+  });
+
+  it("corta textos acima do limite da API", () => {
+    const long = "x".repeat(MAX_MESSAGE_CHARS + 50);
+    const out = toApiMessages([contact("1", long), reply("2", long), contact("3", "oi")]);
+    expect(out[0]?.text).toHaveLength(MAX_MESSAGE_CHARS);
+    expect(out[1]?.text).toHaveLength(MAX_MESSAGE_CHARS);
   });
 });
 

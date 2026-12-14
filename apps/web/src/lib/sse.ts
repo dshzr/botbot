@@ -41,6 +41,8 @@ export function createSseParser(onEvent: (event: SseEvent) => void): SseParser {
 
   return {
     push(chunk) {
+      // Pedaço vazio não muda nada (nem a metade pendente de um CRLF).
+      if (chunk === "") return;
       let text = chunk;
       if (skipLeadingLf && text.startsWith("\n")) text = text.slice(1);
       skipLeadingLf = false;

@@ -28,9 +28,12 @@ import {
   type AttachedImage,
   type ChatEntry,
   type ContactEntry,
+  IMAGE_HISTORY_BUDGET,
   IMAGE_TYPES,
   MAX_IMAGE_BYTES,
   MAX_IMAGES_PER_MESSAGE,
+  MAX_MESSAGE_CHARS,
+  omittedImageIds,
   type ReplyEntry,
   streamPlayground,
   toApiMessages,
@@ -63,7 +66,8 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function ContactBubble({ entry }: { entry: ContactEntry }) {
+function ContactBubble({ entry, omitted }: { entry: ContactEntry; omitted: Set<string> }) {
+  const left = entry.images.filter((img) => omitted.has(img.id)).length;
   return (
     <li className="flex flex-col items-end gap-1 pl-10">
       {entry.images.length > 0 ? (
@@ -74,10 +78,18 @@ function ContactBubble({ entry }: { entry: ContactEntry }) {
               key={img.id}
               src={img.url}
               alt={img.name}
-              className="max-h-44 max-w-56 rounded-[18px] object-cover"
+              className={cn(
+                "max-h-44 max-w-56 rounded-[18px] object-cover",
+                omitted.has(img.id) && "opacity-45",
+              )}
             />
           ))}
         </div>
+      ) : null}
+      {left > 0 ? (
+        <p className="text-footnote text-muted-foreground">
+          {left === 1 ? "imagem não enviada ao modelo" : `${left} imagens não enviadas ao modelo`}
+        </p>
       ) : null}
       {entry.text ? (
         <p className="max-w-[min(32rem,100%)] rounded-[20px] rounded-br-[6px] bg-primary px-3.5 py-2 text-body leading-snug break-words whitespace-pre-wrap text-primary-foreground">
@@ -231,6 +243,7 @@ export function Playground({
         {
           signal: handle.controller.signal,
           onEvent: (event) => {
+            if (handle.controller.signal.aborted) return;
             if (event.type === "step") {
               patchTurn((t) => ({ ...t, steps: [...t.steps, event.step] }));
             } else if (event.type === "usage") {
@@ -278,7 +291,7 @@ export function Playground({
 
   function send() {
     const body = text.trim();
-    if (running || (!body && pending.length === 0)) return;
+    if (running || modelIncomplete || (!body && pending.length === 0)) return;
     const entry: ContactEntry = {
       kind: "contact",
       id: uid(),
@@ -295,7 +308,7 @@ export function Playground({
 
   /** Refaz o último turno: tira a resposta e o erro dele e manda o mesmo histórico. */
   function retry(turnId: string) {
-    if (running) return;
+    if (running || modelIncomplete) return;
     const next = entries.filter((e) => e.kind === "contact" || e.turnId !== turnId);
     const lastContact = next.findLast((e) => e.kind === "contact");
     if (!lastContact) return;
@@ -335,6 +348,7 @@ export function Playground({
   async function addFiles(files: FileList | null) {
     if (!files) return;
     const added: AttachedImage[] = [];
+    let total = pending.reduce((n, img) => n + img.url.length, 0);
     for (const file of Array.from(files)) {
       if (!(IMAGE_TYPES as readonly string[]).includes(file.type)) {
         toast.error(`“${file.name}” não é PNG, JPEG, GIF ou WebP.`);
@@ -349,12 +363,16 @@ export function Playground({
         break;
       }
       try {
-        added.push({
-          id: uid(),
-          url: await readAsDataUrl(file),
-          mediaType: file.type,
-          name: file.name,
-        });
+        const url = await readAsDataUrl(file);
+        // Todas as imagens de uma mensagem cabem juntas no corpo da API (vão sempre ao modelo).
+        if (total + url.length > IMAGE_HISTORY_BUDGET) {
+          toast.error(
+            `“${file.name}” não cabe nesta mensagem: as imagens juntas passariam de 12 MB. Mande em outra mensagem.`,
+          );
+          continue;
+        }
+        total += url.length;
+        added.push({ id: uid(), url, mediaType: file.type, name: file.name });
       } catch {
         toast.error(`Não deu para ler “${file.name}”.`);
       }
@@ -364,7 +382,10 @@ export function Playground({
 
   const lastError = entries.findLast((e) => e.kind === "error");
   const lastErrorIsLatest = lastError !== undefined && entries.at(-1) === lastError;
-  const canSend = !running && (text.trim() !== "" || pending.length > 0);
+  /** Provedor do teste escolhido sem o modelo: não manda (seria o modelo do atendente). */
+  const modelIncomplete = picker.providerId !== "" && picker.model === "";
+  const canSend = !running && !modelIncomplete && (text.trim() !== "" || pending.length > 0);
+  const omitted = omittedImageIds(entries);
   const steps = <StepsPanel turns={turns} />;
 
   return (
@@ -456,7 +477,7 @@ export function Playground({
               <ul className="flex flex-col gap-2.5">
                 {entries.map((e) =>
                   e.kind === "contact" ? (
-                    <ContactBubble key={e.id} entry={e} />
+                    <ContactBubble key={e.id} entry={e} omitted={omitted} />
                   ) : e.kind === "reply" ? (
                     <ReplyBubble key={e.id} entry={e} attendant={attendant} />
                   ) : (
@@ -547,6 +568,14 @@ export function Playground({
                 ) : null}
               </div>
             ) : null}
+            {modelIncomplete ? (
+              <p
+                role="status"
+                className="pointer-events-auto mb-2 px-2 text-footnote text-atencao-strong"
+              >
+                Escolha o modelo do teste nas opções acima para enviar.
+              </p>
+            ) : null}
             <form
               className="glass pointer-events-auto flex items-end gap-1.5 rounded-[24px] p-1.5"
               onSubmit={(e) => {
@@ -580,6 +609,7 @@ export function Playground({
               <textarea
                 ref={inputRef}
                 aria-label="Mensagem"
+                maxLength={MAX_MESSAGE_CHARS}
                 rows={1}
                 placeholder="Mensagem"
                 value={text}
