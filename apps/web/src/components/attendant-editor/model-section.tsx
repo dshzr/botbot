@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Segmented } from "@/components/ui/segmented";
-import type { Provider } from "@/lib/providers";
+import { isSubscriptionKind, type Provider, providerOptionLabel } from "@/lib/providers";
 import { ModelPicker } from "./model-picker";
 import {
   FormField,
@@ -25,6 +25,11 @@ const EFFORTS = [
 ] as const;
 
 type EffortChoice = (typeof EFFORTS)[number]["value"];
+
+function isSubscription(providers: Provider[], providerId: string | null): boolean {
+  const p = providers.find((x) => x.id === providerId);
+  return p ? isSubscriptionKind(p.kind) : false;
+}
 
 function ProviderSelect({
   id,
@@ -50,7 +55,7 @@ function ProviderSelect({
       <NativeSelectOption value="">Escolha um provedor</NativeSelectOption>
       {providers.map((p) => (
         <NativeSelectOption key={p.id} value={p.id}>
-          {p.name}
+          {providerOptionLabel(p)}
         </NativeSelectOption>
       ))}
       {value && !known ? (
@@ -104,6 +109,7 @@ export function ModelSection({
             idPrefix={fieldId("model.model")}
             label="modelo"
             providerId={model.providerId}
+            subscription={isSubscription(providers, model.providerId)}
             value={model.model ?? ""}
             error={errors["model.model"]}
             onChange={(id) =>
@@ -206,6 +212,7 @@ export function ModelSection({
                 idPrefix={fieldId("model.fallback.model")}
                 label="modelo de reserva"
                 providerId={fallback.providerId || null}
+                subscription={isSubscription(providers, fallback.providerId)}
                 value={fallback.model}
                 error={errors["model.fallback.model"]}
                 onChange={(id) =>

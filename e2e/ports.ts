@@ -11,3 +11,8 @@ export const E2E_FILES_DIR = join(tmpdir(), "botbot-e2e-files");
 export const E2E_MASTER_KEY = Buffer.alloc(32, 7).toString("base64");
 // Banco lógico 15 do Valkey: não cruza com a fila de um `pnpm dev` rodando em paralelo.
 export const E2E_VALKEY_DB = 15;
+
+// Assinaturas no E2E: dados (credenciais falsas) e lançadores dos CLIs falsos da API
+// (`claude`/`codex`, ver apps/api/test/fixtures), que gravam seus marcadores em FAKE_CLI_DIR.
+export const E2E_DATA_DIR = join(tmpdir(), "botbot-e2e-data");
+export const E2E_FAKE_CLI_DIR = join(tmpdir(), "botbot-e2e-fake-cli");

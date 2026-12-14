@@ -59,14 +59,17 @@ const EnvSchema = z
       .string()
       .optional()
       .transform((v) => v === "1"),
+    /** Só para testes (E2E): as assinaturas respondem pelo provedor-agente falso (R4). */
+    AGENT_SUBSCRIPTIONS_FAKE: z
+      .string()
+      .optional()
+      .transform((v) => v === "1"),
   })
   .superRefine((env, ctx) => {
-    if (env.EMBEDDINGS_FAKE && env.NODE_ENV !== "test") {
-      ctx.addIssue({
-        code: "custom",
-        path: ["EMBEDDINGS_FAKE"],
-        message: "só é aceito com NODE_ENV=test",
-      });
+    for (const key of ["EMBEDDINGS_FAKE", "AGENT_SUBSCRIPTIONS_FAKE"] as const) {
+      if (env[key] && env.NODE_ENV !== "test") {
+        ctx.addIssue({ code: "custom", path: [key], message: "só é aceito com NODE_ENV=test" });
+      }
     }
     for (const key of ["CLAUDE_BIN", "CODEX_BIN"] as const) {
       if (env[key] && env.NODE_ENV === "production") {

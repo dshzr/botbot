@@ -3,7 +3,7 @@
 import { useModels } from "@/components/attendant-editor/model-picker";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import type { Provider } from "@/lib/providers";
+import { isSubscriptionKind, type Provider, providerOptionLabel } from "@/lib/providers";
 
 export type ModelOverride = { providerId: string; model: string };
 
@@ -33,6 +33,9 @@ export function PlaygroundModelPicker({
   const custom = value.providerId !== ATTENDANT;
   const { state } = useModels(custom ? value.providerId : null);
   const models = custom && state.status === "ok" ? state.models : [];
+  const subscription = providers.some(
+    (p) => p.id === value.providerId && isSubscriptionKind(p.kind),
+  );
   const attendantLabel = attendantModel
     ? `Modelo do atendente (${attendantModel.model})`
     : "Modelo do atendente (nenhum)";
@@ -50,7 +53,7 @@ export function PlaygroundModelPicker({
         <NativeSelectOption value={ATTENDANT}>{attendantLabel}</NativeSelectOption>
         {providers.map((p) => (
           <NativeSelectOption key={p.id} value={p.id}>
-            {p.name}
+            {providerOptionLabel(p)}
           </NativeSelectOption>
         ))}
       </NativeSelect>
@@ -81,7 +84,7 @@ export function PlaygroundModelPicker({
           </NativeSelectOption>
           {models.map((m) => (
             <NativeSelectOption key={m.id} value={m.id}>
-              {m.label}
+              {subscription ? `${m.label} · Assinatura` : m.label}
             </NativeSelectOption>
           ))}
         </NativeSelect>

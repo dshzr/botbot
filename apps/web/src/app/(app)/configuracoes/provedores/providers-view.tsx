@@ -6,6 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { SubscriptionCard } from "@/components/providers/subscription-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,7 +27,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { apiFetch, errorMessage } from "@/lib/api";
-import { kindLabel, type Provider } from "@/lib/providers";
+import {
+  isSubscriptionKind,
+  kindLabel,
+  type Provider,
+  SUBSCRIPTIONS,
+  subscriptionFor,
+} from "@/lib/providers";
 import { ProviderForm } from "./provider-form";
 
 const STATUS = {
@@ -35,7 +42,13 @@ const STATUS = {
   unknown: { label: "Não testado", variant: "secondary" },
 } as const;
 
-export function ProvidersView({ providers }: { providers: Provider[] }) {
+function statusOf(p: Provider) {
+  return STATUS[p.status as keyof typeof STATUS] ?? STATUS.unknown;
+}
+
+export function ProvidersView({ providers: all }: { providers: Provider[] }) {
+  // Assinaturas ficam nos cartões; a tabela mostra só os provedores com chave.
+  const providers = all.filter((p) => !isSubscriptionKind(p.kind));
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
@@ -85,6 +98,18 @@ export function ProvidersView({ providers }: { providers: Provider[] }) {
         action={providers.length > 0 ? addButton : undefined}
       />
 
+      <div className="mb-8 grid gap-4 sm:grid-cols-2">
+        {SUBSCRIPTIONS.map((sub) => (
+          <SubscriptionCard
+            key={sub.param}
+            subscription={sub}
+            provider={subscriptionFor(all, sub.param)}
+          />
+        ))}
+      </div>
+
+      <h2 className="mb-3 text-[17px] font-semibold">Chaves de API</h2>
+
       {providers.length === 0 ? (
         <EmptyState icon={Cpu} title="Nenhum provedor ainda" action={addButton}>
           Adicione a chave de um provedor para os atendentes poderem responder.
@@ -119,10 +144,10 @@ export function ProvidersView({ providers }: { providers: Provider[] }) {
                 </TableCell>
                 <TableCell>
                   <Badge
-                    variant={STATUS[p.status].variant}
+                    variant={statusOf(p).variant}
                     title={p.status === "error" ? (p.lastError ?? undefined) : undefined}
                   >
-                    {STATUS[p.status].label}
+                    {statusOf(p).label}
                   </Badge>
                 </TableCell>
                 <TableCell className="pr-5 text-right">

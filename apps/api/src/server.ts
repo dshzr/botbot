@@ -1,5 +1,5 @@
 import type { Writable } from "node:stream";
-import { createProvider as defaultCreateProvider } from "@botbot/agent";
+import { createProvider as defaultCreateProvider, fakeAgentProvider } from "@botbot/agent";
 import type { MasterKeys } from "@botbot/core";
 import type { Db } from "@botbot/db";
 import type { FileStore } from "@botbot/files";
@@ -107,7 +107,16 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     });
   // Nenhum processo de login sobrevive ao servidor.
   app.addHook("onClose", async () => subscriptions.shutdown());
-  const makeProvider = deps.createProvider ?? defaultCreateProvider;
+  const baseProvider = deps.createProvider ?? defaultCreateProvider;
+  // R4 (só NODE_ENV=test, conferido em env.ts): o turno das assinaturas usa o provedor-agente
+  // falso; status e versão continuam vindo dos CLIs (falsos) por CLAUDE_BIN/CODEX_BIN.
+  const makeProvider: typeof defaultCreateProvider =
+    env.AGENT_SUBSCRIPTIONS_FAKE && env.NODE_ENV === "test"
+      ? (rec, providerOpts) =>
+          rec.kind === "claude_subscription" || rec.kind === "chatgpt_subscription"
+            ? fakeAgentProvider()
+            : baseProvider(rec, providerOpts)
+      : baseProvider;
   app.register(providerRoutes, {
     db,
     keys: deps.keys,

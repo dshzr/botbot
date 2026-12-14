@@ -3,6 +3,7 @@ import { ApiError, navigation } from "./api";
 import {
   type ChatEntry,
   type ContactEntry,
+  costLabel,
   IMAGE_HISTORY_BUDGET,
   MAX_HISTORY_MESSAGES,
   MAX_MESSAGE_CHARS,
@@ -199,5 +200,16 @@ describe("streamPlayground", () => {
         signal: controller.signal,
       }),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("costLabel (custo no painel de passos)", () => {
+  const usage = { inputTokens: 1, outputTokens: 1, model: "eco", usedFallback: false };
+  it('assinatura → "assinatura"', () => {
+    expect(costLabel({ ...usage, billing: "subscription" })).toBe("assinatura");
+  });
+  it("API ou sem billing → sem custo mostrado", () => {
+    expect(costLabel({ ...usage, billing: "api" })).toBeNull();
+    expect(costLabel(usage)).toBeNull();
   });
 });

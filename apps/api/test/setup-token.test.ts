@@ -37,7 +37,14 @@ describe("SETUP_TOKEN", () => {
 
 describe("validação do ambiente", () => {
   const base = () => {
-    const { TRUST_PROXY, LOGIN_RATE_LIMIT, EMBEDDINGS_FAKE, SETUP_TOKEN: _t, ...rest } = testEnv();
+    const {
+      TRUST_PROXY,
+      LOGIN_RATE_LIMIT,
+      EMBEDDINGS_FAKE,
+      AGENT_SUBSCRIPTIONS_FAKE,
+      SETUP_TOKEN: _t,
+      ...rest
+    } = testEnv();
     return { ...rest, DATABASE_URL: "postgres://u:p@localhost:5432/db" } as NodeJS.ProcessEnv;
   };
 

@@ -36,6 +36,9 @@ export default defineConfig({
       command: "node start-api.ts",
       url: `${E2E_API_URL}/api/setup`,
       reuseExistingServer: false,
+      // SIGTERM (não SIGKILL): o app.close() encerra os logins dos CLIs falsos, que rodam em
+      // grupo de processo próprio e sobreviveriam a um SIGKILL do grupo do servidor.
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
       timeout: 60_000,
       stdout: "pipe",
     },

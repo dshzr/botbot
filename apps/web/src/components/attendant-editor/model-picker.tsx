@@ -3,6 +3,7 @@
 import { cn } from "cn";
 import { Check, Eye, RefreshCw, Search, TriangleAlert, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiError, apiFetch, errorMessage } from "@/lib/api";
@@ -93,6 +94,7 @@ export function ModelPicker({
   idPrefix,
   label,
   error,
+  subscription = false,
 }: {
   providerId: string | null;
   value: string;
@@ -102,6 +104,8 @@ export function ModelPicker({
   /** "modelo" ou "modelo de reserva": compõe os rótulos. */
   label: string;
   error?: string;
+  /** Provedor é uma assinatura (Claude/ChatGPT): cada modelo leva o selo "Assinatura". */
+  subscription?: boolean;
 }) {
   const { state, refresh } = useModels(providerId);
   const [query, setQuery] = useState("");
@@ -214,7 +218,14 @@ export function ModelPicker({
                       )}
                     >
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-body font-semibold">{m.label}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-body font-semibold">{m.label}</span>
+                          {subscription ? (
+                            <Badge variant="secondary" className="shrink-0">
+                              Assinatura
+                            </Badge>
+                          ) : null}
+                        </span>
                         <span className="block truncate font-mono text-xs text-muted-foreground">
                           {m.id}
                         </span>

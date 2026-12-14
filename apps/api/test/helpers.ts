@@ -30,6 +30,7 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     BOTBOT_DATA_DIR: "/tmp/botbot-test-unused-data",
     OLLAMA_URL: "http://127.0.0.1:1/v1",
     EMBEDDINGS_FAKE: true,
+    AGENT_SUBSCRIPTIONS_FAKE: false,
     ...overrides,
   };
 }

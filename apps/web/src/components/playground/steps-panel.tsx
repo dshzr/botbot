@@ -11,7 +11,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import type { TurnKnowledge, TurnStep, TurnUsage } from "@/lib/playground";
+import { costLabel, type TurnKnowledge, type TurnStep, type TurnUsage } from "@/lib/playground";
 
 export type TurnInfo = {
   id: string;
@@ -136,6 +136,7 @@ function KnowledgeBlock({ knowledge }: { knowledge: TurnKnowledge }) {
 
 function TurnCard({ turn }: { turn: TurnInfo }) {
   const { usage } = turn;
+  const cost = usage ? costLabel(usage) : null;
   return (
     <section
       aria-label={`Turno ${turn.number}`}
@@ -184,6 +185,12 @@ function TurnCard({ turn }: { turn: TurnInfo }) {
                 </dt>
                 <dd className="truncate font-mono font-medium">{usage.model}</dd>
               </div>
+              {cost ? (
+                <div className="flex items-center gap-1">
+                  <dt className="text-muted-foreground">Custo</dt>
+                  <dd className="font-medium">{cost}</dd>
+                </div>
+              ) : null}
             </>
           ) : null}
           {turn.durationMs !== null ? (

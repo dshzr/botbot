@@ -15,7 +15,7 @@ import {
   embeddingErrorMessage,
   OLLAMA_TARGET,
 } from "@/lib/embeddings";
-import { kindLabel, type Provider } from "@/lib/providers";
+import { isSubscriptionKind, kindLabel, type Provider } from "@/lib/providers";
 
 const POLL_MS = 3000;
 
@@ -168,11 +168,13 @@ export function EmbeddingsView({
                 onChange={(e) => setTarget(e.target.value)}
               >
                 <NativeSelectOption value={OLLAMA_TARGET}>Ollama local (padrão)</NativeSelectOption>
-                {providers.map((p) => (
-                  <NativeSelectOption key={p.id} value={p.id}>
-                    {p.name} ({kindLabel(p.kind)})
-                  </NativeSelectOption>
-                ))}
+                {providers
+                  .filter((p) => !isSubscriptionKind(p.kind))
+                  .map((p) => (
+                    <NativeSelectOption key={p.id} value={p.id}>
+                      {p.name} ({kindLabel(p.kind)})
+                    </NativeSelectOption>
+                  ))}
               </NativeSelect>
             </FormField>
             <FormField

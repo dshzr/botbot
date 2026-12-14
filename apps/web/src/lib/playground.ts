@@ -38,7 +38,14 @@ export type TurnUsage = {
   outputTokens: number;
   model: string;
   usedFallback: boolean;
+  /** "subscription" quando quem respondeu foi uma assinatura (R3). */
+  billing?: "api" | "subscription";
 };
+
+/** Custo do turno no painel de passos: assinatura não tem custo por token. */
+export function costLabel(usage: TurnUsage): string | null {
+  return usage.billing === "subscription" ? "assinatura" : null;
+}
 
 export type ContactEntry = {
   kind: "contact";

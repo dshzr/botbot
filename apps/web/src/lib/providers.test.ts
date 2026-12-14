@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, errorMessage } from "./api";
-import { buildProviderPatch, type Provider } from "./providers";
+import {
+  buildProviderPatch,
+  isSubscriptionKind,
+  loginErrorMessage,
+  loginNeedsRestart,
+  type Provider,
+  providerOptionLabel,
+  subscriptionFor,
+  subscriptionStatus,
+} from "./providers";
 
 const base: Provider = {
   id: "p1",
@@ -81,5 +90,96 @@ describe("buildProviderPatch (editar provedor)", () => {
     const msg = errorMessage(new ApiError(400, "secret_required_on_baseurl_change"));
     expect(msg).toMatch(/URL base/);
     expect(msg).toMatch(/chave/);
+  });
+});
+
+const claudeSub: Provider = {
+  ...base,
+  id: "s1",
+  kind: "claude_subscription",
+  name: "Conta do Claude",
+  secretPreview: null,
+  status: "ok",
+  account: "conta@example.com",
+  cliVersion: "2.1.347 (Claude Code)",
+  riskAcknowledgedAt: "2026-12-14T00:00:00Z",
+};
+
+describe("assinaturas (cartões da tela Provedores)", () => {
+  it("reconhece os tipos de assinatura", () => {
+    expect(isSubscriptionKind("claude_subscription")).toBe(true);
+    expect(isSubscriptionKind("chatgpt_subscription")).toBe(true);
+    expect(isSubscriptionKind("openrouter")).toBe(false);
+  });
+
+  it("acha o provedor da assinatura na lista", () => {
+    expect(subscriptionFor([base, claudeSub], "claude")).toBe(claudeSub);
+    expect(subscriptionFor([base, claudeSub], "chatgpt")).toBeNull();
+  });
+
+  it("status: sem provedor ou nao_conectado → Não conectada", () => {
+    expect(subscriptionStatus(null)).toEqual({ tone: "off", label: "Não conectada", detail: null });
+    expect(subscriptionStatus({ ...claudeSub, status: "nao_conectado", account: null })).toEqual({
+      tone: "off",
+      label: "Não conectada",
+      detail: null,
+    });
+  });
+
+  it("status: conectada com conta (Claude) ou sem conta (ChatGPT)", () => {
+    expect(subscriptionStatus(claudeSub).label).toBe("Conectada como conta@example.com");
+    expect(subscriptionStatus(claudeSub).tone).toBe("ok");
+    expect(
+      subscriptionStatus({ ...claudeSub, kind: "chatgpt_subscription", account: null }).label,
+    ).toBe("Conectada");
+  });
+
+  it("status: erro mostra o último erro do banco", () => {
+    expect(
+      subscriptionStatus({
+        ...claudeSub,
+        status: "erro",
+        lastError: "A conta do Claude não está conectada",
+      }),
+    ).toEqual({ tone: "error", label: "Erro", detail: "A conta do Claude não está conectada" });
+  });
+
+  it("rótulo do provedor nos seletores marca a assinatura", () => {
+    expect(providerOptionLabel(claudeSub)).toBe("Conta do Claude · Assinatura");
+    expect(providerOptionLabel(base)).toBe("Meu OpenRouter");
+  });
+});
+
+describe("loginErrorMessage (diálogo de login)", () => {
+  it("409 login_encerrado: o login acabou, começar de novo", () => {
+    const err = new ApiError(409, "login_encerrado");
+    expect(loginErrorMessage(err)).toMatch(/terminou/);
+    expect(loginNeedsRestart(err)).toBe(true);
+  });
+
+  it("502 login_indisponivel: usa a mensagem do servidor", () => {
+    const err = new ApiError(502, "login_indisponivel", {
+      error: "login_indisponivel",
+      message: "Não foi possível iniciar o login. Tente de novo.",
+    });
+    expect(loginErrorMessage(err)).toBe("Não foi possível iniciar o login. Tente de novo.");
+    expect(loginNeedsRestart(err)).toBe(true);
+  });
+
+  it("404: login substituído ou inexistente", () => {
+    const err = new ApiError(404, "not_found");
+    expect(loginErrorMessage(err)).toMatch(/substituído/);
+    expect(loginNeedsRestart(err)).toBe(true);
+  });
+
+  it("400: código inválido, sem recomeçar", () => {
+    const err = new ApiError(400, "invalid_body");
+    expect(loginErrorMessage(err)).toMatch(/[Cc]ódigo inválido/);
+    expect(loginNeedsRestart(err)).toBe(false);
+  });
+
+  it("409 aviso_de_risco_pendente e falha de rede", () => {
+    expect(loginErrorMessage(new ApiError(409, "aviso_de_risco_pendente"))).toMatch(/aviso/);
+    expect(loginErrorMessage(new ApiError(0, "network_error"))).toBe("Sem conexão com o servidor.");
   });
 });

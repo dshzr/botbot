@@ -1,14 +1,23 @@
-/** Formato público de um provedor (GET /api/providers): nunca traz a chave, só `••••1234`. */
+import { ApiError, errorMessage } from "./api";
+
+/**
+ * Formato público de um provedor (GET /api/providers): nunca traz a chave, só `••••1234`.
+ * Assinaturas (Claude/ChatGPT) trazem o status do CLI (`ok` | `nao_conectado` | `erro`), a conta
+ * (no ChatGPT sempre `null`), a versão do CLI e quando o aviso de risco foi aceito.
+ */
 export type Provider = {
   id: string;
   kind: ProviderKind;
   name: string;
   baseUrl: string | null;
   secretPreview: string | null;
-  status: "unknown" | "ok" | "error";
+  status: "unknown" | "ok" | "error" | "nao_conectado" | "erro";
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
+  account?: string | null;
+  cliVersion?: string | null;
+  riskAcknowledgedAt?: string | null;
 };
 
 /** Tipos oferecidos no painel (`fake` existe só nos testes da API). */
@@ -20,10 +29,92 @@ export const PROVIDER_KINDS = [
   { kind: "openai_compatible", label: "Compatível com OpenAI", needsBaseUrl: true },
 ] as const;
 
-export type ProviderKind = (typeof PROVIDER_KINDS)[number]["kind"] | "fake";
+/** As duas assinaturas: `param` é o `:kind` das rotas /api/subscriptions. */
+export const SUBSCRIPTIONS = [
+  { param: "claude", kind: "claude_subscription", title: "Conta do Claude", brand: "Claude" },
+  { param: "chatgpt", kind: "chatgpt_subscription", title: "Conta do ChatGPT", brand: "ChatGPT" },
+] as const;
+
+export type Subscription = (typeof SUBSCRIPTIONS)[number];
+export type SubscriptionParam = Subscription["param"];
+export type SubscriptionKind = Subscription["kind"];
+
+export type ProviderKind = (typeof PROVIDER_KINDS)[number]["kind"] | SubscriptionKind | "fake";
+
+export function isSubscriptionKind(kind: string): kind is SubscriptionKind {
+  return SUBSCRIPTIONS.some((s) => s.kind === kind);
+}
 
 export function kindLabel(kind: string): string {
+  const sub = SUBSCRIPTIONS.find((s) => s.kind === kind);
+  if (sub) return `Assinatura do ${sub.brand}`;
   return PROVIDER_KINDS.find((k) => k.kind === kind)?.label ?? kind;
+}
+
+/** Provedor da assinatura no workspace (existe depois do aviso de risco), ou `null`. */
+export function subscriptionFor(providers: Provider[], param: SubscriptionParam): Provider | null {
+  const sub = SUBSCRIPTIONS.find((s) => s.param === param);
+  return providers.find((p) => p.kind === sub?.kind) ?? null;
+}
+
+export type SubscriptionStatusView = {
+  tone: "ok" | "off" | "error";
+  label: string;
+  /** Motivo do erro (o `lastError` do banco), quando houver. */
+  detail: string | null;
+};
+
+/** Status do cartão: Não conectada, Conectada (como <conta>) ou Erro. */
+export function subscriptionStatus(provider: Provider | null): SubscriptionStatusView {
+  if (provider?.status === "ok") {
+    return {
+      tone: "ok",
+      label: provider.account ? `Conectada como ${provider.account}` : "Conectada",
+      detail: null,
+    };
+  }
+  if (provider?.status === "erro" || provider?.status === "error") {
+    return { tone: "error", label: "Erro", detail: provider.lastError };
+  }
+  return { tone: "off", label: "Não conectada", detail: null };
+}
+
+/** Nome do provedor nos seletores de modelo: a assinatura ganha o selo "Assinatura". */
+export function providerOptionLabel(provider: Provider): string {
+  return isSubscriptionKind(provider.kind) ? `${provider.name} · Assinatura` : provider.name;
+}
+
+const serverMessage = (err: ApiError): string | null => {
+  const b = err.body as { message?: unknown } | undefined;
+  return typeof b?.message === "string" && b.message ? b.message : null;
+};
+
+/** Mensagem em português para os erros do login de assinatura. */
+export function loginErrorMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.code === "login_encerrado") return "Este login já terminou. Comece de novo.";
+    if (err.code === "aviso_de_risco_pendente") {
+      return "Confirme o aviso de risco antes de conectar.";
+    }
+    if (err.status === 502) {
+      return serverMessage(err) ?? "Não foi possível iniciar o login. Tente de novo.";
+    }
+    if (err.status === 404) {
+      return "Este login foi substituído por outro ou não existe mais. Comece de novo.";
+    }
+    if (err.status === 400) {
+      return "Código inválido. Cole o código exatamente como aparece, numa linha só.";
+    }
+  }
+  return errorMessage(err);
+}
+
+/** O login não serve mais (encerrado, substituído, não iniciou): só resta começar de novo. */
+export function loginNeedsRestart(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    (err.code === "login_encerrado" || err.status === 404 || err.status === 502)
+  );
 }
 
 export function needsBaseUrl(kind: string): boolean {
