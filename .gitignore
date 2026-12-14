@@ -1,3 +1,7 @@
 .superpowers/
 node_modules/
 .env
+.turbo
+dist
+.next
+playwright-report
