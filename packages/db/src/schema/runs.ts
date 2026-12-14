@@ -1,0 +1,37 @@
+import { index, integer, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { newId } from "../ids.ts";
+import { attendants, attendantVersions } from "./attendants.ts";
+import { workspaces } from "./workspaces.ts";
+
+export const RUN_STATUSES = ["ok", "error", "fallback"] as const;
+
+export const agentRuns = pgTable(
+  "agent_runs",
+  {
+    id: uuid("id").primaryKey().$defaultFn(newId),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    attendantId: uuid("attendant_id")
+      .notNull()
+      .references(() => attendants.id, { onDelete: "cascade" }),
+    attendantVersionId: uuid("attendant_version_id")
+      .notNull()
+      .references(() => attendantVersions.id, { onDelete: "cascade" }),
+    conversationId: uuid("conversation_id"),
+    providerKind: text("provider_kind").notNull(),
+    model: text("model").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    costUsd: numeric("cost_usd"),
+    durationMs: integer("duration_ms").notNull(),
+    status: text("status", { enum: RUN_STATUSES }).notNull(),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("agent_runs_workspace_id_idx").on(t.workspaceId),
+    index("agent_runs_attendant_id_idx").on(t.attendantId),
+  ],
+);

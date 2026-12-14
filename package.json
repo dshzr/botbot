@@ -13,7 +13,8 @@
     "format": "biome format --write .",
     "typecheck": "turbo run typecheck",
     "db:up": "docker compose --env-file .env -f docker/compose.dev.yml up -d --wait",
-    "db:down": "docker compose --env-file .env -f docker/compose.dev.yml down"
+    "db:down": "docker compose --env-file .env -f docker/compose.dev.yml down",
+    "db:migrate": "pnpm --filter @botbot/db migrate"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
