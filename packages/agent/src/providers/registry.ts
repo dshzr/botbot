@@ -38,8 +38,8 @@ export function createProvider(rec: ProviderRecord, opts: ProviderOptions): Mode
       return openaiCompatibleProvider(rec);
     case "claude_subscription":
       return claudeSubscriptionProvider({
-        configDir: subscriptionDirs(opts.dataDir, rec.workspaceId).claude,
-        claudeBin: opts.claudeBin,
+        dirs: { claude: subscriptionDirs(opts.dataDir, rec.workspaceId).claude },
+        bin: opts.claudeBin,
       });
     case "chatgpt_subscription":
       return chatgptSubscriptionProvider({
