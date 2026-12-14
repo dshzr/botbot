@@ -1,0 +1,47 @@
+import { isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+
+const EnvSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
+    DATABASE_URL: z.url(),
+    VALKEY_URL: z.string().min(1, "VALKEY_URL ausente"),
+    BOTBOT_MASTER_KEY: z.string().min(1, "BOTBOT_MASTER_KEY ausente"),
+    /** Pasta dos arquivos originais; caminho relativo vale a partir da raiz do repositório. */
+    FILES_DIR: z
+      .string()
+      .default("./.data/files")
+      .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
+    OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
+    /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
+    EMBEDDINGS_FAKE: z
+      .string()
+      .optional()
+      .transform((v) => v === "1"),
+  })
+  .superRefine((env, ctx) => {
+    if (env.EMBEDDINGS_FAKE && env.NODE_ENV !== "test") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["EMBEDDINGS_FAKE"],
+        message: "só é aceito com NODE_ENV=test",
+      });
+    }
+  });
+
+export type Env = z.output<typeof EnvSchema>;
+
+/** Valida as variáveis de ambiente; lança com a lista do que falta ou está errado. */
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const present = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
+  const parsed = EnvSchema.safeParse(present);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+    throw new Error(`Ambiente inválido:\n- ${issues.join("\n- ")}`);
+  }
+  return parsed.data;
+}

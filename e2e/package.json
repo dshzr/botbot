@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@botbot/db": "workspace:*",
+    "@botbot/queue": "workspace:*",
     "postgres": "4.3.0"
   },
   "devDependencies": {

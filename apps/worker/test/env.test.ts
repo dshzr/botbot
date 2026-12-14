@@ -1,0 +1,33 @@
+import { isAbsolute } from "node:path";
+import { describe, expect, it } from "vitest";
+import { loadEnv } from "../src/env.ts";
+
+const base = {
+  DATABASE_URL: "postgres://u:p@localhost:5432/x",
+  VALKEY_URL: "redis://:p@localhost:6379",
+  BOTBOT_MASTER_KEY: "abc",
+};
+
+describe("env do worker", () => {
+  it("recusa EMBEDDINGS_FAKE fora de NODE_ENV=test", () => {
+    expect(() => loadEnv({ ...base, NODE_ENV: "development", EMBEDDINGS_FAKE: "1" })).toThrow(
+      /EMBEDDINGS_FAKE/,
+    );
+    expect(() => loadEnv({ ...base, NODE_ENV: "production", EMBEDDINGS_FAKE: "1" })).toThrow(
+      /EMBEDDINGS_FAKE/,
+    );
+    expect(loadEnv({ ...base, NODE_ENV: "test", EMBEDDINGS_FAKE: "1" }).EMBEDDINGS_FAKE).toBe(true);
+  });
+
+  it("aplica padrões e resolve FILES_DIR relativo a partir da raiz", () => {
+    const env = loadEnv(base);
+    expect(env.OLLAMA_URL).toBe("http://127.0.0.1:11434/v1");
+    expect(isAbsolute(env.FILES_DIR)).toBe(true);
+    expect(env.FILES_DIR.endsWith("/.data/files")).toBe(true);
+    expect(env.EMBEDDINGS_FAKE).toBe(false);
+  });
+
+  it("lista o que falta", () => {
+    expect(() => loadEnv({})).toThrow(/DATABASE_URL[\s\S]*VALKEY_URL[\s\S]*BOTBOT_MASTER_KEY/);
+  });
+});

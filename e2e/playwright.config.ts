@@ -40,6 +40,14 @@ export default defineConfig({
       stdout: "pipe",
     },
     {
+      // Worker de indexação (sem porta): pronto quando loga que está no ar.
+      command: "node start-worker.ts",
+      wait: { stdout: /worker de conhecimento no ar/ },
+      reuseExistingServer: false,
+      timeout: 60_000,
+      stdout: "pipe",
+    },
+    {
       command: "pnpm --filter @botbot/web exec next dev --port 3200",
       url: `${E2E_WEB_URL}/api/setup`,
       // `next dev` já liga a reescrita /api/* (só fora de produção); DEV_API_PROXY deixa explícito.
