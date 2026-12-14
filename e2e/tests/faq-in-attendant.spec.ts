@@ -39,24 +39,31 @@ test("liga o FAQ ao atendente, vê o trecho usado no teste e troca o modelo de e
     },
   });
   expect(entry.status()).toBe(201);
-  // O worker indexa a pergunta em segundo plano.
-  await expect
-    .poll(
-      async () =>
-        (
-          (await (await page.request.get("/api/workspace/embedding")).json()) as {
-            status: { pendente: number };
-          }
-        ).status.pendente,
-      { timeout: 30_000 },
-    )
-    .toBe(0);
+  // Uma fonte de arquivo (TXT): o status das fontes é o que o PUT de embeddings precisa marcar.
+  const upload = await page.request.post(`/api/faqs/${faqId}/sources/upload`, {
+    multipart: {
+      file: {
+        name: "horarios-atendente.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Abrimos de segunda a sábado, das 9h às 18h. Domingo fechado."),
+      },
+    },
+  });
+  expect(upload.status()).toBe(201);
+  const pendente = async () =>
+    (
+      (await (await page.request.get("/api/workspace/embedding")).json()) as {
+        status: { pendente: number };
+      }
+    ).status.pendente;
+  // O worker indexa a pergunta e o arquivo em segundo plano.
+  await expect.poll(pendente, { timeout: 30_000 }).toBe(0);
 
   try {
     // Seção Conhecimento: marca o FAQ e salva.
     await page.goto(`/atendentes/${fabi.id}`);
     await page.getByRole("button", { name: "Conhecimento" }).click();
-    await expect(page.getByText("1 pergunta · 0 fontes")).toBeVisible();
+    await expect(page.getByText("1 pergunta · 1 fonte")).toBeVisible();
     await page.getByRole("checkbox", { name: "Loja do atendente" }).click();
     await page.getByRole("button", { name: "Salvar", exact: true }).click();
     await expect(page.getByText(/Tudo salvo/)).toBeVisible();
@@ -70,6 +77,15 @@ test("liga o FAQ ao atendente, vê o trecho usado no teste e troca o modelo de e
     const steps = page.getByRole("complementary", { name: "Passos do atendente" });
     await expect(steps.getByText("Trechos do FAQ")).toBeVisible();
     await expect(steps).toContainText("Sim, aceitamos Pix.");
+
+    // Logo depois de trocar o modelo (pela API) já há pendente, mesmo com só uma fonte de arquivo
+    // e a pergunta: o status não pode dizer "tudo pronto" antes da reindexação.
+    const swap = await page.request.put("/api/workspace/embedding", {
+      data: { providerId: null, model: "fake-modelo-api" },
+    });
+    expect(swap.status()).toBe(200);
+    expect(await pendente()).toBeGreaterThan(0);
+    await expect.poll(pendente, { timeout: 30_000 }).toBe(0);
 
     // Embeddings: trocar o modelo reindexa até tudo ficar pronto.
     await page.goto("/configuracoes");
