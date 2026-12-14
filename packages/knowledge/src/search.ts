@@ -14,7 +14,7 @@ export { DEFAULT_MIN_SIMILARITY };
  * Falha do embedder (`EmbeddingError`) sobe para quem chamou.
  */
 export async function searchKnowledge(
-  deps: { db: DbExecutor; workspaceId: string; embedder: Embedder },
+  deps: { db: DbExecutor; workspaceId: string; embedder: Embedder; signal?: AbortSignal },
   input: {
     faqIds: string[];
     query: string;
@@ -25,7 +25,10 @@ export async function searchKnowledge(
 ): Promise<SearchHit[]> {
   const query = input.query.trim();
   if (input.faqIds.length === 0 || query === "") return [];
-  const [embedding] = await deps.embedder.embed([query]);
+  const [embedding] = await deps.embedder.embed(
+    [query],
+    deps.signal ? { signal: deps.signal } : undefined,
+  );
   if (!embedding) return [];
   const hits = await scoped(deps.db, deps.workspaceId).knowledge.hybridSearch({
     faqIds: input.faqIds,

@@ -3,7 +3,7 @@ import { AttendantConfigSchema } from "@botbot/core";
 import { scoped } from "@botbot/db";
 import { makeWorkspace, useTestDb } from "@botbot/db/testing";
 import { describe, expect, it, vi } from "vitest";
-import { createEmbedder, type Embedder } from "../src/embedder.ts";
+import { createEmbedder, type Embedder, EmbeddingError } from "../src/embedder.ts";
 import { prepareKnowledge } from "../src/turn-knowledge.ts";
 
 const t = useTestDb();
@@ -118,5 +118,28 @@ describe("prepareKnowledge", () => {
     const out = (await r.tools.buscar_faq?.execute({ consulta: "Pix" })) as { trecho: string }[];
     expect(out[0]?.trecho).not.toMatch(/<\s*\/?\s*referencia/i);
     expect(out[0]?.trecho).toContain("fim");
+  });
+
+  it("falha da busca é registrada com tipo e código, sem a mensagem do erro (M2)", async () => {
+    const { db, ws, faq } = await seed(["x"]);
+    const warn = vi.fn();
+    const boom: Embedder = {
+      model: "f1",
+      embed: async () => {
+        throw new EmbeddingError("indisponivel", "sk-segredo corpo", 503);
+      },
+    };
+    const r = await prepareKnowledge(
+      { db, workspaceId: ws.id, embedder: boom, log: { warn } },
+      { config: cfg([faq.id]), incoming: [msg("oi")] },
+    );
+    expect(r.warning).toBe("busca no FAQ indisponível");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toEqual({
+      errorType: "EmbeddingError",
+      code: "indisponivel",
+      status: 503,
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("sk-segredo");
   });
 });

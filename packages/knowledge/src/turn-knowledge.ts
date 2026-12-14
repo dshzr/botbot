@@ -3,7 +3,7 @@ import { neutralizeDelimiters } from "@botbot/agent";
 import type { AttendantConfig } from "@botbot/core";
 import type { DbExecutor } from "@botbot/db";
 import { z } from "zod";
-import type { Embedder } from "./embedder.ts";
+import { type Embedder, EmbeddingError } from "./embedder.ts";
 import { type SearchHit, searchKnowledge } from "./search.ts";
 
 export const FAQ_UNAVAILABLE_WARNING = "busca no FAQ indisponível";
@@ -32,7 +32,15 @@ function formatSnippet(hit: SearchHit): string {
  * `embedder: null` significa que não foi possível montá-lo (tratado como falha da busca).
  */
 export async function prepareKnowledge(
-  deps: { db: DbExecutor; workspaceId: string; embedder: Embedder | null },
+  deps: {
+    db: DbExecutor;
+    workspaceId: string;
+    embedder: Embedder | null;
+    /** Log de falhas da busca (só tipo/código do erro, nunca corpo nem chave). */
+    log?: { warn: (obj: Record<string, unknown>, msg: string) => void };
+    /** Cancela a busca (desconexão do cliente ou tempo esgotado). */
+    signal?: AbortSignal;
+  },
   input: { config: AttendantConfig; incoming: ChatMessage[] },
 ): Promise<TurnKnowledge> {
   const faqIds = input.config.knowledge.faqIds;
@@ -42,17 +50,35 @@ export async function prepareKnowledge(
   const search = (query: string, limit?: number) => {
     if (!embedder) throw new Error("embedder indisponível");
     return searchKnowledge(
-      { db: deps.db, workspaceId: deps.workspaceId, embedder },
+      {
+        db: deps.db,
+        workspaceId: deps.workspaceId,
+        embedder,
+        ...(deps.signal ? { signal: deps.signal } : {}),
+      },
       { faqIds, query, ...(limit !== undefined ? { limit } : {}) },
     );
   };
+
+  const logFailure = (err: unknown) =>
+    deps.log?.warn(
+      {
+        errorType: err instanceof Error ? err.name : typeof err,
+        ...(err instanceof EmbeddingError ? { code: err.code } : {}),
+        ...(err instanceof EmbeddingError && err.statusCode !== undefined
+          ? { status: err.statusCode }
+          : {}),
+      },
+      "busca no FAQ falhou",
+    );
 
   const incomingText = input.incoming.map((m) => m.text).join("\n");
   let hits: SearchHit[] = [];
   let warning: string | null = null;
   try {
     hits = await search(incomingText);
-  } catch {
+  } catch (err) {
+    logFailure(err);
     warning = FAQ_UNAVAILABLE_WARNING;
   }
 
@@ -77,7 +103,8 @@ export async function prepareKnowledge(
             trecho: neutralizeDelimiters(h.text),
             fonte: neutralizeDelimiters(h.sourceTitle ?? h.title ?? ""),
           }));
-        } catch {
+        } catch (err) {
+          logFailure(err);
           return { erro: "busca indisponível" };
         }
       },

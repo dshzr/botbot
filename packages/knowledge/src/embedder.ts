@@ -16,7 +16,8 @@ export type EmbeddingTarget =
 
 export type Embedder = {
   model: string;
-  embed(texts: string[]): Promise<number[][]>;
+  /** `signal` cancela a chamada ao serviço (desconexão do cliente, tempo esgotado). */
+  embed(texts: string[], opts?: { signal?: AbortSignal }): Promise<number[][]>;
 };
 
 export type EmbeddingErrorCode = "dimensao_errada" | "indisponivel" | "sem_suporte";
@@ -147,7 +148,7 @@ export function createEmbedder(
   const remote = remoteModel(target, opts.ollamaUrl);
   return {
     model: target.model,
-    async embed(texts) {
+    async embed(texts, opts) {
       const out: number[][] = [];
       for (let i = 0; i < texts.length; i += EMBED_BATCH_SIZE) {
         const batch = texts.slice(i, i + EMBED_BATCH_SIZE);
@@ -157,6 +158,7 @@ export function createEmbedder(
             model: remote.model,
             values: batch,
             maxRetries: 1,
+            ...(opts?.signal ? { abortSignal: opts.signal } : {}),
             ...(remote.providerOptions ? { providerOptions: remote.providerOptions } : {}),
           });
           embeddings = res.embeddings;
