@@ -61,7 +61,12 @@ export type HybridSearchInput = {
 /** Candidatos por lado (vetorial e textual) antes de combinar. */
 const SEARCH_CANDIDATES = 20;
 const RRF_K = 60;
-export const DEFAULT_MIN_SIMILARITY = 0.3;
+/**
+ * Calibrado com bge-m3 real (Ollama), em trechos de FAQ em português: consultas relacionadas
+ * ficaram em 0,60-0,73 (ex.: "aceita pix?" 0,73; "posso devolver o produto?" 0,60) e as sem
+ * relação em 0,22-0,50 ("oi" 0,34-0,41; "obrigado" 0,43-0,50). 0,55 separa os dois grupos.
+ */
+export const DEFAULT_MIN_SIMILARITY = 0.55;
 
 /** A fonte ou entrada não existe mais (apagada enquanto era indexada) neste workspace. */
 export class ParentGoneError extends Error {
@@ -382,6 +387,34 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           .returning();
         return row ?? null;
       },
+      /** Fontes `pronto` -> `na_fila` (a troca de modelo vai reindexá-las); devolve os ids marcados. */
+      markReadyAsQueued: async () => {
+        const rows = await db
+          .update(knowledgeSources)
+          .set({ status: "na_fila", error: null, updatedAt: new Date() })
+          .where(
+            and(
+              eq(knowledgeSources.workspaceId, workspaceId),
+              eq(knowledgeSources.status, "pronto"),
+            ),
+          )
+          .returning({ id: knowledgeSources.id });
+        return rows.map((r) => r.id);
+      },
+      /** Desfaz `markReadyAsQueued` (só as que continuam `na_fila`). */
+      restoreReady: async (ids: string[]) => {
+        if (ids.length === 0) return;
+        await db
+          .update(knowledgeSources)
+          .set({ status: "pronto", updatedAt: new Date() })
+          .where(
+            and(
+              eq(knowledgeSources.workspaceId, workspaceId),
+              eq(knowledgeSources.status, "na_fila"),
+              inArray(knowledgeSources.id, ids),
+            ),
+          );
+      },
       remove: async (id: string) => {
         const [row] = await db
           .delete(knowledgeSources)
@@ -474,11 +507,18 @@ export function scoped(db: DbExecutor, workspaceId: string) {
        * com vetor gravado pelo modelo `model`).
        */
       indexStatus: async (model: string) => {
+        // Fonte `pronto` com pedaço de outro modelo ainda espera reindexação: conta como `na_fila`.
+        const effective = sql<string>`case when ${knowledgeSources.status} = 'pronto' and exists (
+          select 1 from ${knowledgeChunks} c
+          where c.source_id = knowledge_sources.id
+            and c.workspace_id = ${workspaceId}
+            and c.embedding_model is distinct from ${model}
+        ) then 'na_fila' else ${knowledgeSources.status} end`;
         const sources = await db
-          .select({ status: knowledgeSources.status, n: sql<number>`count(*)::int` })
+          .select({ status: effective, n: sql<number>`count(*)::int` })
           .from(knowledgeSources)
           .where(eq(knowledgeSources.workspaceId, workspaceId))
-          .groupBy(knowledgeSources.status);
+          .groupBy(sql`1`);
         const [entries] = await db
           .select({
             total: sql<number>`count(*)::int`,
@@ -489,6 +529,12 @@ export function scoped(db: DbExecutor, workspaceId: string) {
                 and c.embedding is not null
                 and c.embedding_model = ${model}
             )))::int`,
+            failed: sql<number>`(count(*) filter (where exists (
+              select 1 from ${knowledgeChunks} c
+              where c.entry_id = faq_entries.id
+                and c.workspace_id = ${workspaceId}
+                and c.embedding is null
+            )))::int`,
           })
           .from(faqEntries)
           .where(eq(faqEntries.workspaceId, workspaceId));
@@ -496,15 +542,55 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           sources: Object.fromEntries(sources.map((r) => [r.status, r.n])) as Partial<
             Record<(typeof knowledgeSources.$inferSelect)["status"], number>
           >,
-          entries: { total: entries?.total ?? 0, indexed: entries?.indexed ?? 0 },
+          entries: {
+            total: entries?.total ?? 0,
+            indexed: entries?.indexed ?? 0,
+            failed: entries?.failed ?? 0,
+          },
         };
+      },
+      /**
+       * O que ainda precisa de indexação com o modelo `model`: fontes que não estão `pronto`
+       * (ou têm pedaço de outro modelo) e entradas sem pedaço com vetor desse modelo.
+       */
+      pendingItems: async (model: string) => {
+        const sources = await db
+          .select({ id: knowledgeSources.id })
+          .from(knowledgeSources)
+          .where(
+            and(
+              eq(knowledgeSources.workspaceId, workspaceId),
+              sql`(${knowledgeSources.status} <> 'pronto' or exists (
+                select 1 from ${knowledgeChunks} c
+                where c.source_id = knowledge_sources.id
+                  and c.workspace_id = ${workspaceId}
+                  and c.embedding_model is distinct from ${model}
+              ))`,
+            ),
+          );
+        const entries = await db
+          .select({ id: faqEntries.id })
+          .from(faqEntries)
+          .where(
+            and(
+              eq(faqEntries.workspaceId, workspaceId),
+              sql`not exists (
+                select 1 from ${knowledgeChunks} c
+                where c.entry_id = faq_entries.id
+                  and c.workspace_id = ${workspaceId}
+                  and c.embedding is not null
+                  and c.embedding_model = ${model}
+              )`,
+            ),
+          );
+        return { sourceIds: sources.map((r) => r.id), entryIds: entries.map((r) => r.id) };
       },
       /**
        * Busca híbrida: 20 melhores por cosseno (só `embedding_model` igual ao pedido; HNSW) e 20
        * pela busca textual em português, combinados por ranking recíproco. FAQs de outro
        * workspace são descartados por `ownedIds`, e toda consulta leva `workspace_id`.
-       * `hnsw.iterative_scan` já é `strict_order` por padrão no pgvector instalado (1.0.0), então
-       * o filtro não deixa a parte vetorial com menos de 20 linhas quando existem.
+       * Roda numa transação com `SET LOCAL hnsw.iterative_scan = strict_order` para o filtro não
+       * deixar a parte vetorial com menos de 20 linhas quando existem.
        */
       hybridSearch: async (input: HybridSearchInput): Promise<SearchHit[]> => {
         const faqIds = await ownedFaqIds(input.faqIds);
@@ -514,15 +600,25 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           sql`, `,
         );
         const vector = JSON.stringify(input.embedding);
-        const rows = await db.execute<{
-          chunk_id: string;
-          faq_id: string;
-          text: string;
-          title: string | null;
-          page: number | null;
-          source_title: string | null;
-          score: number;
-        }>(sql`
+        const rows = await db.transaction(async (tx) => {
+          // pgvector >= 0.8: o filtro de workspace/FAQ vem depois do HNSW; sem varredura iterativa
+          // a parte vetorial poderia voltar vazia. Versões sem o parâmetro seguem sem ele.
+          try {
+            await tx.transaction((sp) =>
+              sp.execute(sql`set local hnsw.iterative_scan = strict_order`),
+            );
+          } catch {
+            // parâmetro desconhecido (pgvector antigo)
+          }
+          return tx.execute<{
+            chunk_id: string;
+            faq_id: string;
+            text: string;
+            title: string | null;
+            page: number | null;
+            source_title: string | null;
+            score: number;
+          }>(sql`
           with vec as (
             select id, row_number() over (order by dist) as pos
             from (
@@ -559,6 +655,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           order by fused.score desc, c.id
           limit ${input.limit}
         `);
+        });
         return Array.from(rows, (r) => ({
           chunkId: r.chunk_id,
           faqId: r.faq_id,

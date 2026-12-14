@@ -124,8 +124,8 @@ describe("searchKnowledge", () => {
       mk("expediente das 8h às 18h", vec(0, 1)),
       mk("entregamos em todo o Brasil", vec(500)),
     ]);
-    // cosseno 0,707 com o primeiro e 0 com o segundo; nenhuma palavra da pergunta aparece nos textos
-    const stub: Embedder = { model: "stub", embed: async () => [vec(0, 2)] };
+    // cosseno 0,816 com o primeiro (acima do padrão 0,55) e 0 com o segundo; nenhuma palavra da pergunta aparece nos textos
+    const stub: Embedder = { model: "stub", embed: async () => [vec(0, 1, 2)] };
     const hits = await searchKnowledge(
       { db, workspaceId: ws.id, embedder: stub },
       { faqIds: [faq.id], query: "que horas vocês abrem" },
