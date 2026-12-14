@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@botbot/agent": "workspace:*",
     "@botbot/core": "workspace:*",
     "@botbot/db": "workspace:*",
     "@fastify/cors": "^11.4.3",

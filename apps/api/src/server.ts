@@ -13,6 +13,7 @@ import { createLogger } from "./logger.ts";
 import { sessionPlugin } from "./plugins/session.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { meRoutes } from "./routes/me.ts";
+import { providerRoutes } from "./routes/providers.ts";
 import { setupRoutes } from "./routes/setup.ts";
 
 export type ServerDeps = {
@@ -52,6 +53,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.register(authRoutes, { auth, env });
   app.register(setupRoutes, { db, auth, env });
   app.register(meRoutes);
+  app.register(providerRoutes, { db, keys: deps.keys, env });
 
   return app;
 }
