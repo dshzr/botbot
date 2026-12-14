@@ -1,7 +1,8 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, sql } from "drizzle-orm";
 import type { DbExecutor } from "./client.ts";
 import { aiModelsCache, aiProviders } from "./schema/ai.ts";
 import { attendants, attendantVersions } from "./schema/attendants.ts";
+import { faqEntries, faqs, knowledgeChunks, knowledgeSources } from "./schema/knowledge.ts";
 import { agentRuns } from "./schema/runs.ts";
 import { workspaces } from "./schema/workspaces.ts";
 
@@ -16,6 +17,18 @@ export type NewProvider = Omit<typeof aiProviders.$inferInsert, Managed>;
 export type ProviderPatch = Partial<NewProvider>;
 export type NewRun = Omit<typeof agentRuns.$inferInsert, Managed>;
 export type WorkspacePatch = Partial<Pick<typeof workspaces.$inferInsert, "name" | "timezone">>;
+
+export type NewFaq = Omit<typeof faqs.$inferInsert, Managed>;
+export type FaqPatch = Partial<NewFaq>;
+export type NewFaqEntry = Omit<typeof faqEntries.$inferInsert, Managed>;
+export type FaqEntryPatch = Partial<NewFaqEntry>;
+export type NewKnowledgeSource = Omit<typeof knowledgeSources.$inferInsert, Managed>;
+export type KnowledgeSourcePatch = Partial<NewKnowledgeSource>;
+/** Pedaço a gravar: `faqId`, `sourceId`, `entryId` e `ord` vêm do repositório. */
+export type NewKnowledgeChunk = Omit<
+  typeof knowledgeChunks.$inferInsert,
+  Managed | "faqId" | "sourceId" | "entryId" | "ord" | "tsv"
+>;
 
 /** Remove do patch o que o chamador nunca pode alterar. */
 function sanitize<T extends object>(patch: T): T {
@@ -55,6 +68,14 @@ export function scoped(db: DbExecutor, workspaceId: string) {
       .select({ id: aiProviders.id })
       .from(aiProviders)
       .where(and(eq(aiProviders.id, id), eq(aiProviders.workspaceId, workspaceId)));
+    return row !== undefined;
+  };
+
+  const ownsFaq = async (id: string) => {
+    const [row] = await db
+      .select({ id: faqs.id })
+      .from(faqs)
+      .where(and(eq(faqs.id, id), eq(faqs.workspaceId, workspaceId)));
     return row !== undefined;
   };
 
@@ -166,6 +187,229 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           .returning();
         if (!row) throw new Error("falha ao inserir versão do atendente");
         return row;
+      },
+    },
+
+    faqs: {
+      /** Lista os FAQs do workspace; `q` filtra pelo nome, sem diferenciar maiúscula. */
+      list: (q?: string) => {
+        const term = q?.trim();
+        const escaped = term?.replace(/[\\%_]/g, "\\$&");
+        return db
+          .select()
+          .from(faqs)
+          .where(
+            and(
+              eq(faqs.workspaceId, workspaceId),
+              escaped ? ilike(faqs.name, `%${escaped}%`) : undefined,
+            ),
+          )
+          .orderBy(desc(faqs.createdAt));
+      },
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(faqs)
+          .where(and(eq(faqs.id, id), eq(faqs.workspaceId, workspaceId)));
+        return row ?? null;
+      },
+      insert: async (input: NewFaq) => {
+        const [row] = await db
+          .insert(faqs)
+          .values({ ...sanitize(input), workspaceId })
+          .returning();
+        if (!row) throw new Error("falha ao inserir FAQ");
+        return row;
+      },
+      update: async (id: string, patch: FaqPatch) => {
+        const [row] = await db
+          .update(faqs)
+          .set({ ...sanitize(patch), updatedAt: new Date() })
+          .where(and(eq(faqs.id, id), eq(faqs.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+      /** Apaga o FAQ e, em cascata, entradas, fontes e pedaços. */
+      remove: async (id: string) => {
+        const [row] = await db
+          .delete(faqs)
+          .where(and(eq(faqs.id, id), eq(faqs.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+      /** Dos ids recebidos, devolve só os que são FAQs deste workspace. */
+      ownedIds: async (ids: string[]) => {
+        if (ids.length === 0) return [];
+        const rows = await db
+          .select({ id: faqs.id })
+          .from(faqs)
+          .where(and(inArray(faqs.id, ids), eq(faqs.workspaceId, workspaceId)));
+        return rows.map((r) => r.id);
+      },
+    },
+
+    faqEntries: {
+      listFor: (faqId: string) =>
+        db
+          .select()
+          .from(faqEntries)
+          .where(and(eq(faqEntries.faqId, faqId), eq(faqEntries.workspaceId, workspaceId)))
+          .orderBy(faqEntries.createdAt, faqEntries.id),
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(faqEntries)
+          .where(and(eq(faqEntries.id, id), eq(faqEntries.workspaceId, workspaceId)));
+        return row ?? null;
+      },
+      insert: async (input: NewFaqEntry) => {
+        if (!(await ownsFaq(input.faqId))) throw new Error("FAQ não encontrado neste workspace");
+        const [row] = await db
+          .insert(faqEntries)
+          .values({ ...sanitize(input), workspaceId })
+          .returning();
+        if (!row) throw new Error("falha ao inserir entrada do FAQ");
+        return row;
+      },
+      update: async (id: string, patch: FaqEntryPatch) => {
+        if (patch.faqId !== undefined && !(await ownsFaq(patch.faqId))) {
+          throw new Error("FAQ não encontrado neste workspace");
+        }
+        const [row] = await db
+          .update(faqEntries)
+          .set({ ...sanitize(patch), updatedAt: new Date() })
+          .where(and(eq(faqEntries.id, id), eq(faqEntries.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+      remove: async (id: string) => {
+        const [row] = await db
+          .delete(faqEntries)
+          .where(and(eq(faqEntries.id, id), eq(faqEntries.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+    },
+
+    knowledgeSources: {
+      listFor: (faqId: string) =>
+        db
+          .select()
+          .from(knowledgeSources)
+          .where(
+            and(eq(knowledgeSources.faqId, faqId), eq(knowledgeSources.workspaceId, workspaceId)),
+          )
+          .orderBy(knowledgeSources.createdAt, knowledgeSources.id),
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(knowledgeSources)
+          .where(and(eq(knowledgeSources.id, id), eq(knowledgeSources.workspaceId, workspaceId)));
+        return row ?? null;
+      },
+      insert: async (input: NewKnowledgeSource) => {
+        if (!(await ownsFaq(input.faqId))) throw new Error("FAQ não encontrado neste workspace");
+        const [row] = await db
+          .insert(knowledgeSources)
+          .values({ ...sanitize(input), workspaceId })
+          .returning();
+        if (!row) throw new Error("falha ao inserir fonte");
+        return row;
+      },
+      update: async (id: string, patch: KnowledgeSourcePatch) => {
+        if (patch.faqId !== undefined && !(await ownsFaq(patch.faqId))) {
+          throw new Error("FAQ não encontrado neste workspace");
+        }
+        const [row] = await db
+          .update(knowledgeSources)
+          .set({ ...sanitize(patch), updatedAt: new Date() })
+          .where(and(eq(knowledgeSources.id, id), eq(knowledgeSources.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+      remove: async (id: string) => {
+        const [row] = await db
+          .delete(knowledgeSources)
+          .where(and(eq(knowledgeSources.id, id), eq(knowledgeSources.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+    },
+
+    knowledgeChunks: {
+      /**
+       * Troca, numa transação, todos os pedaços da fonte pelos novos (`ord` = posição no array)
+       * e atualiza `chunk_count`. Fonte de outro workspace (ou inexistente) lança erro.
+       */
+      replaceForSource: (sourceId: string, chunks: NewKnowledgeChunk[]) =>
+        db.transaction(async (tx) => {
+          const [source] = await tx
+            .select({ faqId: knowledgeSources.faqId })
+            .from(knowledgeSources)
+            .where(
+              and(eq(knowledgeSources.id, sourceId), eq(knowledgeSources.workspaceId, workspaceId)),
+            )
+            .for("update");
+          if (!source) throw new Error("fonte não encontrada neste workspace");
+          await tx
+            .delete(knowledgeChunks)
+            .where(
+              and(
+                eq(knowledgeChunks.sourceId, sourceId),
+                eq(knowledgeChunks.workspaceId, workspaceId),
+              ),
+            );
+          if (chunks.length > 0) {
+            await tx.insert(knowledgeChunks).values(
+              chunks.map((c, ord) => ({
+                ...sanitize(c),
+                workspaceId,
+                faqId: source.faqId,
+                sourceId,
+                entryId: null,
+                ord,
+              })),
+            );
+          }
+          await tx
+            .update(knowledgeSources)
+            .set({ chunkCount: chunks.length, updatedAt: new Date() })
+            .where(eq(knowledgeSources.id, sourceId));
+        }),
+      /** Troca, numa transação, o pedaço único da entrada (pergunta + variações + resposta). */
+      replaceForEntry: (entryId: string, chunk: NewKnowledgeChunk) =>
+        db.transaction(async (tx) => {
+          const [entry] = await tx
+            .select({ faqId: faqEntries.faqId })
+            .from(faqEntries)
+            .where(and(eq(faqEntries.id, entryId), eq(faqEntries.workspaceId, workspaceId)))
+            .for("update");
+          if (!entry) throw new Error("entrada não encontrada neste workspace");
+          await tx
+            .delete(knowledgeChunks)
+            .where(
+              and(
+                eq(knowledgeChunks.entryId, entryId),
+                eq(knowledgeChunks.workspaceId, workspaceId),
+              ),
+            );
+          await tx.insert(knowledgeChunks).values({
+            ...sanitize(chunk),
+            workspaceId,
+            faqId: entry.faqId,
+            sourceId: null,
+            entryId,
+            ord: 0,
+          });
+        }),
+      countFor: async (faqId: string) => {
+        const [row] = await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(knowledgeChunks)
+          .where(
+            and(eq(knowledgeChunks.faqId, faqId), eq(knowledgeChunks.workspaceId, workspaceId)),
+          );
+        return row?.n ?? 0;
       },
     },
 
