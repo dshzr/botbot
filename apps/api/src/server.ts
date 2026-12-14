@@ -24,6 +24,8 @@ export type ServerDeps = {
   env: Env;
   /** Destino dos logs (padrão: stdout). Usado nos testes para inspecionar a saída. */
   logStream?: Writable;
+  /** Intervalo do `: ping` da janela de teste (padrão 15 s; menor nos testes). */
+  playgroundPingMs?: number;
 };
 
 /** Monta o servidor sem ler `process.env`: tudo chega por `deps`. */
@@ -65,7 +67,12 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.register(meRoutes);
   app.register(providerRoutes, { db, keys: deps.keys, env });
   app.register(attendantRoutes, { db });
-  app.register(playgroundRoutes, { db, keys: deps.keys, env });
+  app.register(playgroundRoutes, {
+    db,
+    keys: deps.keys,
+    env,
+    ...(deps.playgroundPingMs !== undefined ? { pingIntervalMs: deps.playgroundPingMs } : {}),
+  });
 
   return app;
 }

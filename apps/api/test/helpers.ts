@@ -5,7 +5,7 @@ import { useTestDb } from "@botbot/db/testing";
 import type { FastifyInstance, InjectOptions } from "fastify";
 import { afterAll, beforeAll } from "vitest";
 import type { Env } from "../src/env.ts";
-import { buildServer } from "../src/server.ts";
+import { buildServer, type ServerDeps } from "../src/server.ts";
 
 export const WEB_URL = "http://localhost:3000";
 
@@ -37,7 +37,10 @@ export class LogCapture extends Writable {
 }
 
 /** Servidor com banco temporário próprio (um por arquivo de teste). */
-export function useTestServer(overrides: Partial<Env> = {}) {
+export function useTestServer(
+  overrides: Partial<Env> = {},
+  deps: Pick<ServerDeps, "playgroundPingMs"> = {},
+) {
   const t = useTestDb();
   const logs = new LogCapture();
   let app: FastifyInstance;
@@ -49,6 +52,7 @@ export function useTestServer(overrides: Partial<Env> = {}) {
       keys: loadMasterKeys({ BOTBOT_MASTER_KEY: env.BOTBOT_MASTER_KEY }),
       env,
       logStream: logs,
+      ...deps,
     });
     await app.ready();
   });

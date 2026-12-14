@@ -151,6 +151,22 @@ describe("atendentes: criar, editar, versões", () => {
     expect(current.version.number).toBe(after[0].number);
   });
 
+  it("versions devolve cada config com os padrões aplicados", async () => {
+    const tmp = await create("Config antiga");
+    // Versão gravada com uma config parcial (como uma config de antes de campos novos).
+    await scoped(s.db(), o.workspaceId()).attendantVersions.insert({
+      attendantId: tmp.id,
+      number: 2,
+      config: { prompt: { instructions: "antiga" } },
+      createdBy: o.userId(),
+    });
+    const res = await req({ method: "GET", url: `/api/attendants/${tmp.id}/versions` });
+    const v2 = res.json().find((v: { number: number }) => v.number === 2);
+    expect(v2.config.prompt.instructions).toBe("antiga");
+    expect(v2.config.model.maxOutputTokens).toBe(1024);
+    expect(v2.config.safety.handoff.keywords).toEqual([]);
+  });
+
   it("restaurar versão de outro atendente → 404", async () => {
     const other = await create("Outro");
     const res = await req({

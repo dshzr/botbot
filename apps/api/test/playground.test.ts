@@ -217,6 +217,79 @@ describe("janela de teste", () => {
     expect(await runsOf(a.id)).toHaveLength(0);
   });
 
+  it("imagens: só data:image/…;base64 com mediaType igual; senão 400", async () => {
+    const a = await setModel(await createAttendant("Imagens"), {
+      providerId: fakeId,
+      model: "eco",
+    });
+    const withImage = (url: string, mediaType: string) => ({
+      messages: [{ ...msg("contact", "veja"), images: [{ url, mediaType }] }],
+    });
+    const PNG = "data:image/png;base64,iVBORw0KGgo=";
+    const bad = [
+      withImage("http://127.0.0.1/x.png", "image/png"),
+      withImage("https://example.com/x.png", "image/png"),
+      withImage("data:image/svg+xml;base64,PHN2Zz4=", "image/svg+xml"),
+      withImage("data:image/png;base64,abc def", "image/png"),
+      withImage(PNG, "image/jpeg"),
+    ];
+    for (const payload of bad) {
+      const res = await play(a.id, payload);
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe("invalid_body");
+    }
+    const ok = await play(a.id, withImage(PNG, "image/png"));
+    expect(ok.statusCode).toBe(200);
+    expect(parseSse(ok.body).map((e) => e.event)).toContain("reply");
+  });
+
+  it("reserva com provedor de outro workspace é descartada: turno só no principal", {
+    timeout: 20_000,
+  }, async () => {
+    const other = await makeWorkspace(s.db(), "Outro reserva");
+    const foreign = await scoped(s.db(), other.id).providers.insert({
+      kind: "fake",
+      name: "Reserva alheia",
+    });
+    const brokenId = await createProvider({
+      kind: "openai_compatible",
+      name: "Quebrado 2",
+      baseUrl: upstreamUrl,
+      secret: SECRET,
+    });
+    const a = await setModel(await createAttendant("Reserva alheia"), {
+      providerId: brokenId,
+      model: "gpt-x",
+      fallback: { providerId: foreign.id, model: "eco" },
+    });
+    const res = await play(a.id, { messages: [msg("contact", "olá")] });
+    expect(res.statusCode).toBe(200);
+    const events = parseSse(res.body);
+    // Se a reserva alheia tivesse rodado, a resposta seria "eco: olá" com usedFallback.
+    expect(events.find((e) => e.event === "reply")?.data).toMatchObject({
+      text: UNKNOWN_ANSWER_MESSAGE,
+    });
+    expect(events.find((e) => e.event === "usage")?.data).toMatchObject({
+      usedFallback: false,
+      model: "gpt-x",
+    });
+    const runs = await runsOf(a.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      status: "error",
+      providerKind: "openai_compatible",
+      model: "gpt-x",
+    });
+  });
+
+  it("log: linha de conclusão com status e duração", async () => {
+    const lines = s.logs.lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.msg === "playground turn finished");
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines[0]).toMatchObject({ status: expect.any(String), durationMs: expect.any(Number) });
+  });
+
   it("turno com erro do provedor: emite error e reply sem segredo e grava agent_runs com status error", {
     timeout: 20_000,
   }, async () => {

@@ -7,6 +7,7 @@ import {
   attendantService,
   NotFoundError,
   normalizeConfigInput,
+  parseStoredConfig,
 } from "../services/attendants.ts";
 import { IdParams, invalidBody, issuesOf, notFound, UUID } from "./common.ts";
 
@@ -127,7 +128,7 @@ export async function attendantRoutes(app: FastifyInstance, opts: { db: Db }) {
     return rows.map((v) => ({
       id: v.id,
       number: v.number,
-      config: v.config,
+      config: parseStoredConfig(v.config),
       createdBy: v.createdBy,
       createdAt: v.createdAt,
     }));

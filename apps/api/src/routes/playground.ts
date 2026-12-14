@@ -29,16 +29,26 @@ const MAX_RUN_ERROR_CHARS = 500;
 const TURN_FAILED_MESSAGE = "O modelo não respondeu; foi enviada a resposta padrão do atendente.";
 const INTERNAL_ERROR_MESSAGE = "Erro interno ao executar o turno.";
 
+/** Só imagem embutida: nenhuma URL remota chega ao modelo (o servidor a baixaria). */
+const IMAGE_DATA_URL = /^data:(image\/(?:png|jpeg|gif|webp));base64,[A-Za-z0-9+/=]+$/;
+/** Comentário SSE enquanto o turno roda, para proxies não fecharem a conexão ociosa. */
+export const DEFAULT_PING_INTERVAL_MS = 15_000;
+
 const Message = z.object({
   role: z.enum(["contact", "attendant", "human"]),
   text: z.string().max(MAX_MESSAGE_CHARS),
   at: z.iso.datetime({ offset: true }).transform((s) => new Date(s)),
   images: z
     .array(
-      z.object({
-        url: z.string().max(MAX_IMAGE_URL_CHARS),
-        mediaType: z.string().max(100),
-      }),
+      z
+        .object({
+          url: z.string().max(MAX_IMAGE_URL_CHARS).regex(IMAGE_DATA_URL, "use data:image/…;base64"),
+          mediaType: z.string().max(100),
+        })
+        .refine((img) => IMAGE_DATA_URL.exec(img.url)?.[1] === img.mediaType, {
+          path: ["mediaType"],
+          message: "precisa ser o tipo da data URL",
+        }),
     )
     .max(MAX_IMAGES_PER_MESSAGE)
     .optional(),
@@ -70,9 +80,10 @@ const notReady = (reply: FastifyReply) => reply.code(409).send({ error: "attenda
 
 export async function playgroundRoutes(
   app: FastifyInstance,
-  opts: { db: Db; keys: MasterKeys; env: Env },
+  opts: { db: Db; keys: MasterKeys; env: Env; pingIntervalMs?: number },
 ) {
   const { db, keys, env } = opts;
+  const pingIntervalMs = opts.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
 
   /** Provedor do workspace com o segredo só em memória; ausente ou não permitido → null. */
   async function buildProvider(workspaceId: string, providerId: string): Promise<Built | null> {
@@ -145,6 +156,9 @@ export async function playgroundRoutes(
     const started = performance.now();
     let result: TurnResult | null = null;
     let failure: string | null = null;
+    const ping = setInterval(() => {
+      if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(": ping\n\n");
+    }, pingIntervalMs);
     try {
       result = await runTurn({
         config,
@@ -159,7 +173,9 @@ export async function playgroundRoutes(
       });
     } catch (err) {
       failure = redact(sanitizeError(err));
-      request.log.error({ err }, "playground turn failed");
+      request.log.error({ error: failure }, "playground turn failed");
+    } finally {
+      clearInterval(ping);
     }
     const durationMs = Math.round(performance.now() - started);
 
@@ -191,5 +207,10 @@ export async function playgroundRoutes(
     }
     send("done", {});
     reply.raw.end();
+    // O hijack pula o onResponse: esta é a linha de conclusão da requisição.
+    request.log.info(
+      { attendantId: attendant.id, status: result?.status ?? "error", durationMs },
+      "playground turn finished",
+    );
   });
 }
