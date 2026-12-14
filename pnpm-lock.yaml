@@ -68,6 +68,9 @@ importers:
       '@ai-sdk/openai-compatible':
         specifier: ^3.0.105
         version: 3.0.105(zod@4.6.7)
+      '@botbot/core':
+        specifier: workspace:*
+        version: link:../core
       '@botbot/db':
         specifier: workspace:*
         version: link:../db
