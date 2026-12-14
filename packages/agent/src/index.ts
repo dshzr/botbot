@@ -1,3 +1,4 @@
+export { fakeAgentProvider } from "./providers/fake.ts";
 export { MAX_RESPONSE_BYTES, redactSecret } from "./providers/http.ts";
 export { OPENAI_BASE_URL } from "./providers/openai.ts";
 export { createProvider, isProviderKindAllowed } from "./providers/registry.ts";
@@ -10,7 +11,13 @@ export {
   type LookupAll,
   UnsafeBaseUrlError,
 } from "./providers/ssrf.ts";
+export { subscriptionDirs } from "./providers/subscription-paths.ts";
 export {
+  type AgentAttemptRequest,
+  type AgentAttemptResult,
+  type AgentProvider,
+  type AgentTool,
+  type AiSdkProvider,
   type ModelInfo,
   type ModelProvider,
   type NodeEnv,
@@ -18,9 +25,11 @@ export {
   type ProviderKind,
   type ProviderOptions,
   type ProviderRecord,
+  SubscriptionNotConnectedError,
 } from "./providers/types.ts";
 export { CLOSE_TOOL, HANDOFF_TOOL } from "./turn/builtin-tools.ts";
 export {
+  buildAgentTranscript,
   buildSystemText,
   decodeImageDataUrl,
   MAX_IMAGE_BYTES,

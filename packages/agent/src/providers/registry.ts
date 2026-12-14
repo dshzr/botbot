@@ -1,9 +1,12 @@
 import { anthropicProvider } from "./anthropic.ts";
+import { claudeSubscriptionProvider } from "./claude-subscription/index.ts";
+import { chatgptSubscriptionProvider } from "./codex/index.ts";
 import { fakeProvider } from "./fake.ts";
 import { googleProvider } from "./google.ts";
 import { openaiProvider } from "./openai.ts";
 import { openaiCompatibleProvider } from "./openai-compatible.ts";
 import { openrouterProvider } from "./openrouter.ts";
+import { subscriptionDirs } from "./subscription-paths.ts";
 import {
   type ModelProvider,
   type NodeEnv,
@@ -33,6 +36,16 @@ export function createProvider(rec: ProviderRecord, opts: ProviderOptions): Mode
       return googleProvider(rec);
     case "openai_compatible":
       return openaiCompatibleProvider(rec);
+    case "claude_subscription":
+      return claudeSubscriptionProvider({
+        configDir: subscriptionDirs(opts.dataDir, rec.workspaceId).claude,
+        claudeBin: opts.claudeBin,
+      });
+    case "chatgpt_subscription":
+      return chatgptSubscriptionProvider({
+        codexHome: subscriptionDirs(opts.dataDir, rec.workspaceId).codex,
+        codexBin: opts.codexBin,
+      });
     case "fake":
       return fakeProvider();
     default: {

@@ -11,13 +11,13 @@ import {
   requireSecret,
   str,
 } from "./http.ts";
-import type { ModelInfo, ModelProvider, ProviderRecord } from "./types.ts";
+import type { AiSdkProvider, ModelInfo, ProviderRecord } from "./types.ts";
 
 export const ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
 const ANTHROPIC_VERSION = "2023-06-01";
 const MAX_PAGES = 10;
 
-export function anthropicProvider(rec: ProviderRecord): ModelProvider {
+export function anthropicProvider(rec: ProviderRecord): AiSdkProvider {
   const baseUrl = rec.baseUrl ?? ANTHROPIC_BASE_URL;
   const listModels = async () => {
     const secret = requireSecret(rec);
@@ -53,6 +53,7 @@ export function anthropicProvider(rec: ProviderRecord): ModelProvider {
     return out;
   };
   return {
+    type: "ai-sdk",
     listModels,
     testConnection: connectionTester(listModels, rec.secret),
     languageModel: (modelId) =>

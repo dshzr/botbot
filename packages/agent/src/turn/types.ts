@@ -52,6 +52,8 @@ export type TurnResult = {
   usedFallback: boolean;
   status: "ok" | "fallback" | "error";
   error: string | null;
+  /** Provedores que lançaram `SubscriptionNotConnectedError` no turno (vazio se nenhum). */
+  notConnected: ("primary" | "fallback")[];
   /** Trechos do FAQ usados no turno; preenchido pela rota, não pelo `runTurn`. */
   knowledge?: { chunkId: string; sourceTitle: string | null; score: number }[];
 };

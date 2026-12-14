@@ -27,6 +27,7 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     LOGIN_RATE_LIMIT: 100,
     VALKEY_URL: "redis://127.0.0.1:1",
     FILES_DIR: "/tmp/botbot-test-unused",
+    BOTBOT_DATA_DIR: "/tmp/botbot-test-unused-data",
     OLLAMA_URL: "http://127.0.0.1:1/v1",
     EMBEDDINGS_FAKE: true,
     ...overrides,

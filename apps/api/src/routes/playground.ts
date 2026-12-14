@@ -9,7 +9,7 @@ import {
   type TurnResult,
 } from "@botbot/agent";
 import { type AttendantConfig, decryptSecret, type MasterKeys } from "@botbot/core";
-import { type aiProviders, type Db, scoped } from "@botbot/db";
+import { type aiProviders, type Db, SUBSCRIPTION_KINDS, scoped } from "@botbot/db";
 import {
   type Embedder,
   prepareKnowledge,
@@ -122,8 +122,8 @@ export async function playgroundRoutes(
     const secret = row.secretEnc ? decryptSecret(row.secretEnc, keys) : null;
     try {
       const provider = createProvider(
-        { id: row.id, kind: row.kind, baseUrl: row.baseUrl, secret },
-        { nodeEnv: env.NODE_ENV },
+        { id: row.id, workspaceId: row.workspaceId, kind: row.kind, baseUrl: row.baseUrl, secret },
+        { nodeEnv: env.NODE_ENV, dataDir: env.BOTBOT_DATA_DIR },
       );
       return { row, provider, secret };
     } catch (err) {
@@ -240,12 +240,17 @@ export async function playgroundRoutes(
     }
     const durationMs = Math.round(performance.now() - started);
 
+    const producer = (result?.usedFallback && fallback ? fallback.row : principal.row).kind;
+    const billing = (SUBSCRIPTION_KINDS as readonly string[]).includes(producer)
+      ? "subscription"
+      : "api";
     try {
       await scoped(db, workspaceId).runs.insert({
         attendantId: attendant.id,
         attendantVersionId: version.id,
         conversationId: null,
-        providerKind: (result?.usedFallback && fallback ? fallback.row : principal.row).kind,
+        providerKind: producer,
+        billing,
         model: result?.model ?? modelId,
         inputTokens: result?.usage.inputTokens ?? 0,
         outputTokens: result?.usage.outputTokens ?? 0,
@@ -279,7 +284,12 @@ export async function playgroundRoutes(
       for (const step of result.steps) send("step", step);
       if (result.status === "error") send("error", { message: TURN_FAILED_MESSAGE });
       send("reply", { text: result.replyText, handoff: result.handoff, close: result.close });
-      send("usage", { ...result.usage, model: result.model, usedFallback: result.usedFallback });
+      send("usage", {
+        ...result.usage,
+        model: result.model,
+        usedFallback: result.usedFallback,
+        billing,
+      });
     } else {
       send("error", { message: INTERNAL_ERROR_MESSAGE });
     }

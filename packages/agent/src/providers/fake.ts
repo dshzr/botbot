@@ -1,6 +1,11 @@
 import { MockLanguageModelV4 } from "ai/test";
 import { model } from "./http.ts";
-import type { ModelProvider } from "./types.ts";
+import type {
+  AgentAttemptRequest,
+  AgentAttemptResult,
+  AgentProvider,
+  AiSdkProvider,
+} from "./types.ts";
 
 type CallOptions = Parameters<MockLanguageModelV4["doGenerate"]>[0];
 type GenerateResult = Awaited<ReturnType<MockLanguageModelV4["doGenerate"]>>;
@@ -94,12 +99,69 @@ function fakeLanguageModel(modelId: string) {
 }
 
 /** Provedor de testes/E2E. Só é criado com `nodeEnv: "test"` (ver registry). */
-export function fakeProvider(): ModelProvider {
+export function fakeProvider(): AiSdkProvider {
   return {
+    type: "ai-sdk",
     listModels: async () => [
       model(FAKE_MODEL_ID, { label: "Eco (teste)", contextTokens: 8192, tools: true }),
     ],
     testConnection: async () => ({ ok: true }),
     languageModel: (modelId) => fakeLanguageModel(modelId),
+  };
+}
+
+const NEW_HEADER = "# Mensagens novas do contato (responda a elas)\n";
+
+/** Mensagens novas do contato: o que vem depois do cabeçalho do bloco novo, sem os rótulos. */
+function newBlock(transcript: string): string {
+  const i = transcript.lastIndexOf(NEW_HEADER);
+  return transcript
+    .slice(i < 0 ? 0 : i + NEW_HEADER.length)
+    .split("\n")
+    .map((l) => l.replace(/^\[contato\]\s*/, ""))
+    .join("\n")
+    .trim();
+}
+
+/**
+ * Provedor-agente de testes: entende `#ferramenta:nome {json}` (chama a ferramenta), `#erro`
+ * (lança) e `#lento` (espera o cancelamento); senão responde `"eco: <mensagens novas>"`.
+ */
+export function fakeAgentProvider(): AgentProvider {
+  return {
+    type: "agent",
+    listModels: async () => [
+      model(FAKE_MODEL_ID, { label: "Agente (teste)", contextTokens: 8192, tools: true }),
+    ],
+    testConnection: async () => ({ ok: true }),
+    runAttempt: async (req: AgentAttemptRequest): Promise<AgentAttemptResult> => {
+      const text = newBlock(req.transcript);
+      if (text.includes("#erro")) throw new Error("falha simulada do agente fake");
+      if (text.includes("#lento")) {
+        await new Promise<void>((_, reject) => {
+          const fail = () => reject(req.signal.reason ?? new Error("cancelado"));
+          if (req.signal.aborted) fail();
+          req.signal.addEventListener("abort", fail, { once: true });
+        });
+      }
+      const call = /#ferramenta:([A-Za-z0-9_-]+)(?:\s+(\{.*\}))?/s.exec(text);
+      if (call?.[1]) {
+        const tool = req.tools.find((t) => t.name === call[1]);
+        if (tool) {
+          let input: unknown = {};
+          try {
+            input = call[2] ? JSON.parse(call[2]) : {};
+          } catch {
+            // JSON inválido: chama com `{}`
+          }
+          await tool.execute(input);
+        }
+      }
+      return {
+        text: `eco: ${text}`,
+        hitStepLimit: false,
+        usage: { inputTokens: 1, outputTokens: 1 },
+      };
+    },
   };
 }

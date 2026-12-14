@@ -8,7 +8,7 @@ const t = useTestDb();
 const embedder = createEmbedder(
   {
     kind: "provider",
-    provider: { id: "p", kind: "fake", baseUrl: null, secret: null },
+    provider: { id: "p", workspaceId: "w", kind: "fake", baseUrl: null, secret: null },
     model: "f1",
   },
   { nodeEnv: "test", ollamaUrl: "http://127.0.0.1:1/v1" },

@@ -9,9 +9,20 @@ import {
 } from "ai";
 import type { z } from "zod";
 import { guardedFetch } from "../providers/ssrf.ts";
-import type { ModelProvider } from "../providers/types.ts";
+import {
+  type AgentTool,
+  type AiSdkProvider,
+  type ModelProvider,
+  SubscriptionNotConnectedError,
+} from "../providers/types.ts";
 import { builtinTools, type TurnFlags } from "./builtin-tools.ts";
-import { buildSystemText, MAX_IMAGE_BYTES, toModelMessages } from "./context.ts";
+import {
+  agentImages,
+  buildAgentTranscript,
+  buildSystemText,
+  MAX_IMAGE_BYTES,
+  toModelMessages,
+} from "./context.ts";
 import { estimateTextTokens, estimateTokens, trimHistory } from "./history-budget.ts";
 import type { BotTool, ChatMessage, TurnInput, TurnResult, TurnStep } from "./types.ts";
 
@@ -73,6 +84,7 @@ async function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined
  * Erros sem status (rede, tempo limite) contam como transitórios.
  */
 export function isTransientError(error: unknown): boolean {
+  if (error instanceof SubscriptionNotConnectedError) return false;
   if (APICallError.isInstance(error)) return error.isRetryable;
   return true;
 }
@@ -145,27 +157,58 @@ async function withTimeout<T>(
   }
 }
 
+/**
+ * Executa uma `BotTool` registrando o passo; nunca lança (erro e tempo limite viram o resultado
+ * `TOOL_ERROR_RESULT`).
+ */
+async function runBotTool(
+  name: string,
+  bot: BotTool,
+  input: unknown,
+  steps: TurnStep[],
+  timeoutMs: number | null,
+): Promise<unknown> {
+  const started = performance.now();
+  try {
+    const run = bot.execute(input);
+    const output = await (timeoutMs === null
+      ? run
+      : withTimeout(run, timeoutMs, `ferramenta ${name}`));
+    steps.push({ type: "tool_call", name, input, output, error: null, ms: elapsed(started) });
+    return output;
+  } catch (err) {
+    const error = sanitizeError(err);
+    steps.push({ type: "tool_call", name, input, output: null, error, ms: elapsed(started) });
+    return TOOL_ERROR_RESULT;
+  }
+}
+
 /** Envolve uma `BotTool` numa ferramenta do AI SDK que registra o passo e nunca lança. */
 function wrapTool(name: string, bot: BotTool, steps: TurnStep[], timeoutMs: number | null) {
   return tool({
     description: bot.description,
     inputSchema: bot.inputSchema as z.ZodType<unknown>,
-    execute: async (input: unknown) => {
-      const started = performance.now();
-      try {
-        const run = bot.execute(input);
-        const output = await (timeoutMs === null
-          ? run
-          : withTimeout(run, timeoutMs, `ferramenta ${name}`));
-        steps.push({ type: "tool_call", name, input, output, error: null, ms: elapsed(started) });
-        return output;
-      } catch (err) {
-        const error = sanitizeError(err);
-        steps.push({ type: "tool_call", name, input, output: null, error, ms: elapsed(started) });
-        return TOOL_ERROR_RESULT;
-      }
-    },
+    execute: (input: unknown) => runBotTool(name, bot, input, steps, timeoutMs),
   });
+}
+
+/** Mesma coisa para o provedor-agente: o agente chama `execute`, que valida, registra e nunca lança. */
+function wrapAgentTool(
+  name: string,
+  bot: BotTool,
+  steps: TurnStep[],
+  timeoutMs: number | null,
+): AgentTool {
+  const guarded: BotTool = {
+    ...bot,
+    execute: async (input) => bot.execute(bot.inputSchema.parse(input)),
+  };
+  return {
+    name,
+    description: bot.description,
+    inputSchema: bot.inputSchema,
+    execute: (input) => runBotTool(name, guarded, input, steps, timeoutMs),
+  };
 }
 
 const elapsed = (started: number) => Math.round(performance.now() - started);
@@ -179,6 +222,8 @@ type AttemptContext = {
   /** Uso somado do turno inteiro, inclusive de tentativas que falharam. */
   usage: Usage;
   signal: AbortSignal | undefined;
+  /** Provedores que lançaram `SubscriptionNotConnectedError`. */
+  notConnected: TurnResult["notConnected"];
 };
 
 async function attemptOnce(
@@ -190,19 +235,67 @@ async function attemptOnce(
   // Estado novo a cada tentativa: uma tentativa que falhou não deixa handoff/passos.
   const flags: TurnFlags = { handoff: null, close: false };
   const steps: TurnStep[] = [];
-  const tools: ToolSet = {};
-  for (const [name, bot] of Object.entries(input.tools)) {
-    tools[name] = wrapTool(name, bot, steps, ctx.toolTimeoutMs);
-  }
-  for (const [name, bot] of Object.entries(builtinTools(input.config, flags))) {
-    tools[name] = wrapTool(name, bot, steps, null);
-  }
+  const botTools: [string, BotTool, number | null][] = [
+    ...Object.entries(input.tools).map(([n, b]): [string, BotTool, number | null] => [
+      n,
+      b,
+      ctx.toolTimeoutMs,
+    ]),
+    ...Object.entries(builtinTools(input.config, flags)).map(
+      ([n, b]): [string, BotTool, number | null] => [n, b, null],
+    ),
+  ];
 
   const effort = input.config.model.effort;
   const controller = new AbortController();
   const outer = ctx.signal;
   const forwardAbort = () => controller.abort(outer?.reason);
   outer?.addEventListener("abort", forwardAbort, { once: true });
+
+  try {
+    let call: Promise<{ text: string; hitStepLimit: boolean }>;
+    if (provider.type === "agent") {
+      const result = provider.runAttempt({
+        modelId,
+        instructions: ctx.instructions,
+        transcript: buildAgentTranscript(ctx.messages),
+        images: input.config.multimodal.images ? agentImages(ctx.messages) : [],
+        tools: botTools.map(([n, b, t]) => wrapAgentTool(n, b, steps, t)),
+        effort: effort ?? null,
+        maxOutputTokens: input.config.model.maxOutputTokens,
+        maxSteps: MAX_TOOL_STEPS,
+        signal: controller.signal,
+      });
+      call = result.then((r) => {
+        ctx.usage.inputTokens += r.usage.inputTokens;
+        ctx.usage.outputTokens += r.usage.outputTokens;
+        return r;
+      });
+    } else {
+      const tools: ToolSet = {};
+      for (const [n, b, t] of botTools) tools[n] = wrapTool(n, b, steps, t);
+      call = sdkCall(ctx, provider, modelId, tools, controller);
+    }
+    const result = await raceAbort(
+      withTimeout(call, ctx.attemptTimeoutMs, "tentativa", controller),
+      outer,
+    );
+    return { text: result.text.trim(), hitStepLimit: result.hitStepLimit, flags, steps };
+  } finally {
+    outer?.removeEventListener("abort", forwardAbort);
+  }
+}
+
+/** Laço do AI SDK (provedores de API). */
+function sdkCall(
+  ctx: AttemptContext,
+  provider: AiSdkProvider,
+  modelId: string,
+  tools: ToolSet,
+  controller: AbortController,
+): Promise<{ text: string; hitStepLimit: boolean }> {
+  const { input } = ctx;
+  const effort = input.config.model.effort;
   const call = generateText({
     model: provider.languageModel(modelId),
     instructions: ctx.instructions,
@@ -221,21 +314,10 @@ async function attemptOnce(
       ctx.usage.outputTokens += usage.outputTokens ?? 0;
     },
   });
-  let result: Awaited<typeof call>;
-  try {
-    result = await raceAbort(
-      withTimeout(call, ctx.attemptTimeoutMs, "tentativa", controller),
-      outer,
-    );
-  } finally {
-    outer?.removeEventListener("abort", forwardAbort);
-  }
-  return {
-    text: result.text.trim(),
+  return call.then((result) => ({
+    text: result.text,
     hitStepLimit: result.stoppedBy === "stop-condition",
-    flags,
-    steps,
-  };
+  }));
 }
 
 type RetryOutcome =
@@ -293,6 +375,7 @@ export async function runTurn(input: TurnInput & RunTurnOptions): Promise<TurnRe
     toolTimeoutMs: input.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
     usage: { inputTokens: 0, outputTokens: 0 },
     signal: input.signal,
+    notConnected: [],
   };
 
   const principalModel = config.model.model ?? "";
@@ -305,6 +388,7 @@ export async function runTurn(input: TurnInput & RunTurnOptions): Promise<TurnRe
   );
   if (principal.ok) return finish(ctx, principal.attempt, principalModel, false);
   if (principal.aborted) return aborted(ctx, principalModel);
+  if (principal.error instanceof SubscriptionNotConnectedError) ctx.notConnected.push("primary");
   errors.push(`principal: ${sanitizeError(principal.error)}`);
 
   const fallbackModel = config.model.fallback?.model;
@@ -317,6 +401,7 @@ export async function runTurn(input: TurnInput & RunTurnOptions): Promise<TurnRe
     );
     if (fallback.ok) return finish(ctx, fallback.attempt, fallbackModel, true);
     if (fallback.aborted) return aborted(ctx, fallbackModel);
+    if (fallback.error instanceof SubscriptionNotConnectedError) ctx.notConnected.push("fallback");
     errors.push(`reserva: ${sanitizeError(fallback.error)}`);
   }
 
@@ -330,6 +415,7 @@ export async function runTurn(input: TurnInput & RunTurnOptions): Promise<TurnRe
     usedFallback: false,
     status: "error",
     error: errors.join("; "),
+    notConnected: ctx.notConnected,
   };
 }
 
@@ -345,6 +431,7 @@ function aborted(ctx: AttemptContext, model: string): TurnResult {
     usedFallback: false,
     status: "error",
     error: ABORTED_ERROR,
+    notConnected: ctx.notConnected,
   };
 }
 
@@ -380,5 +467,6 @@ function finish(
     usedFallback,
     status: usedFallback ? "fallback" : "ok",
     error: null,
+    notConnected: ctx.notConnected,
   };
 }

@@ -8,7 +8,7 @@ import {
   UnsafeBaseUrlError,
 } from "@botbot/agent";
 import { decryptSecret, encryptSecret, last4, type MasterKeys } from "@botbot/core";
-import { type aiProviders, type Db, PROVIDER_KINDS, scoped } from "@botbot/db";
+import { type aiProviders, type Db, PROVIDER_KINDS, SUBSCRIPTION_KINDS, scoped } from "@botbot/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { Env } from "../env.ts";
@@ -85,6 +85,18 @@ async function baseUrlAllowed(url: string | null | undefined): Promise<boolean> 
   }
 }
 
+const isSubscription = (kind: string) => (SUBSCRIPTION_KINDS as readonly string[]).includes(kind);
+
+/** Assinatura não tem chave nem URL: quem manda um dos dois está errado. */
+const fieldNotAllowed = (reply: FastifyReply, fields: string[]) =>
+  reply.code(400).send({ error: "campo_nao_permitido", fields });
+
+/** Violação do índice único parcial (um provedor de cada assinatura por workspace). */
+function isUniqueViolation(err: unknown): boolean {
+  const code = (e: unknown) => (e as { code?: unknown } | null)?.code;
+  return code(err) === "23505" || code((err as { cause?: unknown } | null)?.cause) === "23505";
+}
+
 const baseUrlNotAllowed = (reply: FastifyReply) =>
   reply.code(400).send({ error: "base_url_not_allowed" });
 
@@ -99,8 +111,8 @@ export async function providerRoutes(
   function build(row: ProviderRow): { provider: ModelProvider; secret: string | null } {
     const secret = row.secretEnc ? decryptSecret(row.secretEnc, keys) : null;
     const provider = createProvider(
-      { id: row.id, kind: row.kind, baseUrl: row.baseUrl, secret },
-      { nodeEnv },
+      { id: row.id, workspaceId: row.workspaceId, kind: row.kind, baseUrl: row.baseUrl, secret },
+      { nodeEnv, dataDir: env.BOTBOT_DATA_DIR },
     );
     return { provider, secret };
   }
@@ -123,16 +135,29 @@ export async function providerRoutes(
     if (!isProviderKindAllowed(kind, nodeEnv)) {
       return reply.code(400).send({ error: "provider_not_allowed" });
     }
+    if (isSubscription(kind)) {
+      const sent = [baseUrl != null ? "baseUrl" : null, secret != null ? "secret" : null];
+      const fields = sent.filter((f): f is string => f !== null);
+      if (fields.length) return fieldNotAllowed(reply, fields);
+    }
     if (kind === "openai_compatible" && !baseUrl) return invalid(reply, ["baseUrl"]);
     if (!(await baseUrlAllowed(baseUrl))) return baseUrlNotAllowed(reply);
-    const row = await scoped(db, request.ctx.workspaceId).providers.insert({
-      kind,
-      name,
-      baseUrl: baseUrl ?? null,
-      secretEnc: secret ? encryptSecret(secret, keys) : null,
-      secretLast4: secret ? last4(secret) : null,
-    });
-    return reply.code(201).send(toPublic(row));
+    try {
+      const row = await scoped(db, request.ctx.workspaceId).providers.insert({
+        kind,
+        name,
+        baseUrl: baseUrl ?? null,
+        secretEnc: secret ? encryptSecret(secret, keys) : null,
+        secretLast4: secret ? last4(secret) : null,
+      });
+      return reply.code(201).send(toPublic(row));
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+      return reply.code(409).send({
+        error: "assinatura_ja_existe",
+        message: "Este workspace já tem um provedor desse tipo de assinatura.",
+      });
+    }
   });
 
   app.get("/api/providers/:id", async (request, reply) => {
@@ -151,6 +176,14 @@ export async function providerRoutes(
     const parsed = PatchBody.safeParse(request.body ?? {});
     if (!parsed.success) return invalid(reply, fieldsOf(parsed.error));
     const { name, baseUrl, secret } = parsed.data;
+    if (isSubscription(current.kind)) {
+      const sent = [
+        baseUrl !== undefined ? "baseUrl" : null,
+        secret !== undefined ? "secret" : null,
+      ];
+      const fields = sent.filter((f): f is string => f !== null);
+      if (fields.length) return fieldNotAllowed(reply, fields);
+    }
 
     const nextBaseUrl = baseUrl === undefined ? current.baseUrl : baseUrl;
     if (current.kind === "openai_compatible" && !nextBaseUrl) return invalid(reply, ["baseUrl"]);

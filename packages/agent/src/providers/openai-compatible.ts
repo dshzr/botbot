@@ -11,14 +11,14 @@ import {
   str,
 } from "./http.ts";
 import {
+  type AiSdkProvider,
   type ModelInfo,
-  type ModelProvider,
   ProviderConfigError,
   type ProviderRecord,
 } from "./types.ts";
 
 /** Qualquer API no formato da OpenAI (Ollama, LM Studio, vLLM...). Chave opcional. */
-export function openaiCompatibleProvider(rec: ProviderRecord): ModelProvider {
+export function openaiCompatibleProvider(rec: ProviderRecord): AiSdkProvider {
   const baseUrl = rec.baseUrl;
   if (!baseUrl) throw new ProviderConfigError("openai_compatible exige baseUrl");
   const secret = rec.secret;
@@ -39,6 +39,7 @@ export function openaiCompatibleProvider(rec: ProviderRecord): ModelProvider {
       .filter((m): m is ModelInfo => m !== null);
   };
   return {
+    type: "ai-sdk",
     listModels,
     testConnection: connectionTester(listModels, secret),
     languageModel: (modelId) =>

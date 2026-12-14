@@ -11,7 +11,7 @@ import {
   requireSecret,
   str,
 } from "./http.ts";
-import type { ModelInfo, ModelProvider, ProviderRecord } from "./types.ts";
+import type { AiSdkProvider, ModelInfo, ProviderRecord } from "./types.ts";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
@@ -38,7 +38,7 @@ export function toModelInfo(raw: unknown): ModelInfo | null {
   });
 }
 
-export function openrouterProvider(rec: ProviderRecord): ModelProvider {
+export function openrouterProvider(rec: ProviderRecord): AiSdkProvider {
   const baseUrl = rec.baseUrl ?? OPENROUTER_BASE_URL;
   const listModels = async () => {
     const secret = requireSecret(rec);
@@ -52,6 +52,7 @@ export function openrouterProvider(rec: ProviderRecord): ModelProvider {
       .filter((m): m is ModelInfo => m !== null);
   };
   return {
+    type: "ai-sdk",
     listModels,
     testConnection: connectionTester(listModels, rec.secret),
     languageModel: (modelId) =>

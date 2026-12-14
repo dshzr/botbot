@@ -32,7 +32,7 @@ const s = useTestServer(
       return createEmbedder(
         {
           kind: "provider",
-          provider: { id: "p", kind: "fake", baseUrl: null, secret: null },
+          provider: { id: "p", workspaceId: "w", kind: "fake", baseUrl: null, secret: null },
           model: candidate?.model ?? "bge-m3",
         },
         { nodeEnv: "test", ollamaUrl: "http://127.0.0.1:1/v1" },
@@ -73,7 +73,7 @@ describe("/api/workspace/embedding", () => {
     const [vec] = await createEmbedder(
       {
         kind: "provider",
-        provider: { id: "p", kind: "fake", baseUrl: null, secret: null },
+        provider: { id: "p", workspaceId: "w", kind: "fake", baseUrl: null, secret: null },
         model: "bge-m3",
       },
       { nodeEnv: "test", ollamaUrl: "http://x" },

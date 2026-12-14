@@ -110,6 +110,7 @@ describe("janela de teste", () => {
     expect(events.find((e) => e.event === "usage")?.data).toMatchObject({
       inputTokens: expect.any(Number),
       outputTokens: expect.any(Number),
+      billing: "api",
     });
 
     const runs = await runsOf(a.id);
@@ -118,6 +119,7 @@ describe("janela de teste", () => {
       conversationId: null,
       attendantVersionId: a.version.id,
       providerKind: "fake",
+      billing: "api",
       model: "eco",
       status: "ok",
       error: null,

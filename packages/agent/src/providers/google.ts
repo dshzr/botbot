@@ -11,12 +11,12 @@ import {
   requireSecret,
   str,
 } from "./http.ts";
-import type { ModelInfo, ModelProvider, ProviderRecord } from "./types.ts";
+import type { AiSdkProvider, ModelInfo, ProviderRecord } from "./types.ts";
 
 export const GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 const MAX_PAGES = 10;
 
-export function googleProvider(rec: ProviderRecord): ModelProvider {
+export function googleProvider(rec: ProviderRecord): AiSdkProvider {
   const baseUrl = rec.baseUrl ?? GOOGLE_BASE_URL;
   const listModels = async () => {
     const secret = requireSecret(rec);
@@ -50,6 +50,7 @@ export function googleProvider(rec: ProviderRecord): ModelProvider {
     return out;
   };
   return {
+    type: "ai-sdk",
     listModels,
     testConnection: connectionTester(listModels, rec.secret),
     languageModel: (modelId) =>

@@ -23,8 +23,8 @@ type GenerateResult = Awaited<ReturnType<MockLanguageModelV4["doGenerate"]>>;
 const SECRET = "sk-live-9f8e7d6c5b4a3210";
 
 const fake = createProvider(
-  { id: "f", kind: "fake", baseUrl: null, secret: null },
-  { nodeEnv: "test" },
+  { id: "f", workspaceId: "w", kind: "fake", baseUrl: null, secret: null },
+  { nodeEnv: "test", dataDir: "/tmp/botbot-test-unused" },
 );
 
 const usage: GenerateResult["usage"] = {
@@ -36,6 +36,7 @@ const usage: GenerateResult["usage"] = {
 function scripted(doGenerate: (o: CallOptions) => Promise<GenerateResult>) {
   const calls: { modelId: string; options: CallOptions }[] = [];
   const provider: ModelProvider = {
+    type: "ai-sdk",
     listModels: async () => [],
     testConnection: async () => ({ ok: true }),
     languageModel: (modelId) =>

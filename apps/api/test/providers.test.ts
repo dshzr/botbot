@@ -434,3 +434,48 @@ describe("fake", () => {
     expect(res.json().secretPreview).toBeNull();
   });
 });
+
+describe("provedores de assinatura", () => {
+  it("cria sem segredo nem baseUrl; recusa secret/baseUrl com 400 campo_nao_permitido", async () => {
+    for (const extra of [{ secret: "abc" }, { baseUrl: "https://x.example.com" }]) {
+      const res = await req({
+        method: "POST",
+        url: "/api/providers",
+        payload: { kind: "claude_subscription", name: "Claude", ...extra },
+      });
+      expect(res.statusCode, JSON.stringify(extra)).toBe(400);
+      expect(res.json()).toMatchObject({ error: "campo_nao_permitido" });
+    }
+    const ok = await req({
+      method: "POST",
+      url: "/api/providers",
+      payload: { kind: "claude_subscription", name: "Claude" },
+    });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json()).toMatchObject({ kind: "claude_subscription", secretPreview: null });
+
+    const patch = await req({
+      method: "PATCH",
+      url: `/api/providers/${ok.json().id}`,
+      payload: { secret: "abc" },
+    });
+    expect(patch.statusCode).toBe(400);
+    expect(patch.json()).toMatchObject({ error: "campo_nao_permitido" });
+  });
+
+  it("segundo provedor do mesmo tipo de assinatura → 409", async () => {
+    const res = await req({
+      method: "POST",
+      url: "/api/providers",
+      payload: { kind: "claude_subscription", name: "Outro" },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: "assinatura_ja_existe" });
+    const other = await req({
+      method: "POST",
+      url: "/api/providers",
+      payload: { kind: "chatgpt_subscription", name: "ChatGPT" },
+    });
+    expect(other.statusCode).toBe(201);
+  });
+});

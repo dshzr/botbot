@@ -10,7 +10,13 @@ import {
   fakeVector,
 } from "../src/embedder.ts";
 
-const fakeProvider: ProviderRecord = { id: "p", kind: "fake", baseUrl: null, secret: null };
+const fakeProvider: ProviderRecord = {
+  id: "p",
+  workspaceId: "w",
+  kind: "fake",
+  baseUrl: null,
+  secret: null,
+};
 const cosine = (a: number[], b: number[]) => a.reduce((s, x, i) => s + x * (b[i] ?? 0), 0);
 
 describe("embedder fake", () => {
@@ -48,7 +54,13 @@ describe("embedder fake", () => {
 
 describe("tipos sem suporte", () => {
   it.each(["anthropic", "openrouter"] as const)("%s → sem_suporte", (kind) => {
-    const provider: ProviderRecord = { id: "p", kind, baseUrl: null, secret: "k" };
+    const provider: ProviderRecord = {
+      id: "p",
+      workspaceId: "w",
+      kind,
+      baseUrl: null,
+      secret: "k",
+    };
     expect(() =>
       createEmbedder(
         { kind: "provider", provider, model: "m" },
@@ -119,7 +131,13 @@ describe("servidor compatível com OpenAI (local)", () => {
       status: 401,
       json: { error: { message: `chave inválida: ${secret}` } },
     }));
-    const provider: ProviderRecord = { id: "p", kind: "openai_compatible", baseUrl: url, secret };
+    const provider: ProviderRecord = {
+      id: "p",
+      workspaceId: "w",
+      kind: "openai_compatible",
+      baseUrl: url,
+      secret,
+    };
     const e = createEmbedder(
       { kind: "provider", provider, model: "m" },
       { nodeEnv: "development", ollamaUrl: "http://127.0.0.1:1/v1" },

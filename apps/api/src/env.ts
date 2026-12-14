@@ -44,6 +44,11 @@ const EnvSchema = z
       .string()
       .default("./.data/files")
       .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
+    /** Dados do Botbot (credenciais das assinaturas); relativo vale a partir da raiz do repositório. */
+    BOTBOT_DATA_DIR: z
+      .string()
+      .default("./.data")
+      .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
     OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
     /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
     EMBEDDINGS_FAKE: z

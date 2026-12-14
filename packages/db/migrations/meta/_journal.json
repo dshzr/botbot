@@ -29,6 +29,13 @@
       "when": 1797283121133,
       "tag": "0003_square_mimic",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797288086743,
+      "tag": "0004_sleepy_boom_boom",
+      "breakpoints": true
     }
   ]
 }

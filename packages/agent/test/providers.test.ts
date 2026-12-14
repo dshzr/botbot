@@ -5,6 +5,7 @@ import { fetch as undiciFetch } from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  type AiSdkProvider,
   assertSafeBaseUrl,
   createGuardedDispatcher,
   createGuardedFetch,
@@ -12,6 +13,7 @@ import {
   isBlockedAddress,
   isProviderKindAllowed,
   MAX_RESPONSE_BYTES,
+  type ModelProvider,
   type ProviderRecord,
   UnsafeBaseUrlError,
 } from "../src/index.ts";
@@ -47,12 +49,19 @@ function json(body: unknown, status = 200): Handler {
 const SECRET = "sk-live-abcdef";
 const rec = (over: Partial<ProviderRecord>): ProviderRecord => ({
   id: "p1",
+  workspaceId: "0195f3c2-7b1e-7d3a-8c4e-123456789abc",
   kind: "openrouter",
   baseUrl: null,
   secret: SECRET,
   ...over,
 });
-const test = { nodeEnv: "test" } as const;
+const test = { nodeEnv: "test", dataDir: "/tmp/botbot-test-unused" } as const;
+
+/** Estreita para o provedor do AI SDK (os testes de `languageModel`). */
+function sdk(provider: ModelProvider): AiSdkProvider {
+  if (provider.type !== "ai-sdk") throw new Error("esperava provedor ai-sdk");
+  return provider;
+}
 
 describe("openrouter", () => {
   it("listModels converte o formato de /api/v1/models com preços por milhão", async () => {
@@ -213,10 +222,15 @@ describe("fake", () => {
     expect(isProviderKindAllowed("fake", "development")).toBe(false);
     expect(isProviderKindAllowed("fake", "test")).toBe(true);
     expect(isProviderKindAllowed("openai", "production")).toBe(true);
-    expect(() => createProvider(rec({ kind: "fake" }), { nodeEnv: "production" })).toThrow();
+    expect(() =>
+      createProvider(rec({ kind: "fake" }), {
+        nodeEnv: "production",
+        dataDir: "/tmp/botbot-test-unused",
+      }),
+    ).toThrow();
   });
 
-  const fake = () => createProvider(rec({ kind: "fake", secret: null }), test);
+  const fake = () => sdk(createProvider(rec({ kind: "fake", secret: null }), test));
 
   it("responde 'eco: <última mensagem>'", async () => {
     const r = await generateText({
@@ -272,10 +286,10 @@ describe("fake", () => {
 describe("languageModel dos provedores reais", () => {
   it("cria o modelo do AI SDK sem chamar a rede", () => {
     for (const kind of ["openrouter", "anthropic", "openai", "google"] as const) {
-      const m = createProvider(rec({ kind }), test).languageModel("x");
+      const m = sdk(createProvider(rec({ kind }), test)).languageModel("x");
       expect(typeof m).toBe("object");
     }
-    const m = createProvider(rec({ kind: "openai_compatible", baseUrl: `${base}/v1` }), test);
+    const m = sdk(createProvider(rec({ kind: "openai_compatible", baseUrl: `${base}/v1` }), test));
     expect(typeof m.languageModel("x")).toBe("object");
     expect(seen).toHaveLength(0);
   });
@@ -386,9 +400,11 @@ describe("baseUrl: link-local e metadados bloqueados", () => {
   });
 
   it("languageModel também passa pela checagem", async () => {
-    const m = createProvider(
-      rec({ kind: "openai_compatible", baseUrl: "http://169.254.169.254/v1" }),
-      test,
+    const m = sdk(
+      createProvider(
+        rec({ kind: "openai_compatible", baseUrl: "http://169.254.169.254/v1" }),
+        test,
+      ),
     ).languageModel("x");
     await expect(generateText({ model: m, prompt: "oi", maxRetries: 0 })).rejects.toThrow(
       /base_url_not_allowed/,

@@ -27,7 +27,7 @@ export async function workspaceEmbedder(
     return createEmbedder(
       {
         kind: "provider",
-        provider: { id: "fake", kind: "fake", baseUrl: null, secret: null },
+        provider: { id: "fake", workspaceId, kind: "fake", baseUrl: null, secret: null },
         model,
       },
       opts,
@@ -45,7 +45,13 @@ export async function workspaceEmbedder(
     }
     target = {
       kind: "provider",
-      provider: { id: provider.id, kind: provider.kind, baseUrl: provider.baseUrl, secret },
+      provider: {
+        id: provider.id,
+        workspaceId,
+        kind: provider.kind,
+        baseUrl: provider.baseUrl,
+        secret,
+      },
       model,
     };
   }

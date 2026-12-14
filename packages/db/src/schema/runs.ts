@@ -5,6 +5,8 @@ import { workspaces } from "./workspaces.ts";
 
 export const RUN_STATUSES = ["ok", "error", "fallback"] as const;
 
+export const RUN_BILLINGS = ["api", "subscription"] as const;
+
 export const agentRuns = pgTable(
   "agent_runs",
   {
@@ -24,6 +26,7 @@ export const agentRuns = pgTable(
     inputTokens: integer("input_tokens").notNull().default(0),
     outputTokens: integer("output_tokens").notNull().default(0),
     costUsd: numeric("cost_usd"),
+    billing: text("billing", { enum: RUN_BILLINGS }).notNull().default("api"),
     durationMs: integer("duration_ms").notNull(),
     status: text("status", { enum: RUN_STATUSES }).notNull(),
     error: text("error"),

@@ -10,7 +10,7 @@ import {
   requireSecret,
   str,
 } from "./http.ts";
-import type { ModelInfo, ModelProvider, ProviderRecord } from "./types.ts";
+import type { AiSdkProvider, ModelInfo, ProviderRecord } from "./types.ts";
 
 export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 
@@ -18,7 +18,7 @@ export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 const NOT_CHAT =
   /embedding|tts|whisper|transcribe|dall-e|gpt-image|moderation|davinci|babbage|sora/;
 
-export function openaiProvider(rec: ProviderRecord): ModelProvider {
+export function openaiProvider(rec: ProviderRecord): AiSdkProvider {
   const baseUrl = rec.baseUrl ?? OPENAI_BASE_URL;
   const listModels = async () => {
     const secret = requireSecret(rec);
@@ -34,6 +34,7 @@ export function openaiProvider(rec: ProviderRecord): ModelProvider {
       .map((id): ModelInfo => model(id, { tools: true }));
   };
   return {
+    type: "ai-sdk",
     listModels,
     testConnection: connectionTester(listModels, rec.secret),
     languageModel: (modelId) =>

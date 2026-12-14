@@ -1,4 +1,5 @@
-import { index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { newId } from "../ids.ts";
 import { workspaces } from "./workspaces.ts";
 
@@ -8,9 +9,15 @@ export const PROVIDER_KINDS = [
   "openai",
   "google",
   "openai_compatible",
+  "claude_subscription",
+  "chatgpt_subscription",
   "fake",
 ] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
+/** Assinaturas: sem segredo nem `baseUrl`, no máximo um de cada por workspace. */
+export const SUBSCRIPTION_KINDS = ["claude_subscription", "chatgpt_subscription"] as const;
+export type SubscriptionKind = (typeof SUBSCRIPTION_KINDS)[number];
 
 export const PROVIDER_STATUSES = ["unknown", "ok", "error"] as const;
 export type ProviderStatus = (typeof PROVIDER_STATUSES)[number];
@@ -29,10 +36,17 @@ export const aiProviders = pgTable(
     secretLast4: text("secret_last4"),
     status: text("status", { enum: PROVIDER_STATUSES }).notNull().default("unknown"),
     lastError: text("last_error"),
+    /** Quando a pessoa confirmou o aviso de risco da assinatura. */
+    riskAcknowledgedAt: timestamp("risk_acknowledged_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("ai_providers_workspace_id_idx").on(t.workspaceId)],
+  (t) => [
+    index("ai_providers_workspace_id_idx").on(t.workspaceId),
+    uniqueIndex("ai_providers_subscription_unique")
+      .on(t.workspaceId, t.kind)
+      .where(sql`${t.kind} in ('claude_subscription', 'chatgpt_subscription')`),
+  ],
 );
 
 export const aiModelsCache = pgTable(
