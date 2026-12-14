@@ -1,4 +1,5 @@
 export { MAX_RESPONSE_BYTES, redactSecret } from "./providers/http.ts";
+export { OPENAI_BASE_URL } from "./providers/openai.ts";
 export { createProvider, isProviderKindAllowed } from "./providers/registry.ts";
 export {
   assertSafeBaseUrl,

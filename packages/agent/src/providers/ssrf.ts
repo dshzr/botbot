@@ -71,6 +71,52 @@ function parseV6(a: string): number[] | null {
 const isBlockedV4 = (v4: number[]) =>
   (v4[0] === 169 && v4[1] === 254) || v4[0] === 0 || BLOCKED_V4.has(v4.join("."));
 
+/** Rede privada e loopback IPv4: 10/8, 172.16/12, 192.168/16, 127/8. */
+const isPrivateV4 = (v4: number[]) =>
+  v4[0] === 10 ||
+  v4[0] === 127 ||
+  (v4[0] === 172 && (v4[1] ?? 0) >= 16 && (v4[1] ?? 0) <= 31) ||
+  (v4[0] === 192 && v4[1] === 168);
+
+/** Modo estrito: `localhost`, `*.localhost` e `*.internal` (nomes que só existem na rede interna). */
+const isInternalName = (host: string) =>
+  host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal");
+
+/** Privado/loopback (v4, v6 `::1`, `fc00::/7` e IPv4 embutido em IPv6). Só vale no modo estrito. */
+function isPrivateAddress(address: string): boolean {
+  const a = normalizeHost(address);
+  const v4 = parseV4(a);
+  if (v4) return isPrivateV4(v4);
+  const g = parseV6(a);
+  if (!g) return false;
+  const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = g;
+  if (
+    g0 === 0 &&
+    g1 === 0 &&
+    g2 === 0 &&
+    g3 === 0 &&
+    g4 === 0 &&
+    g5 === 0 &&
+    g6 === 0 &&
+    g7 === 1
+  ) {
+    return true; // ::1
+  }
+  if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7
+  const embedded = [g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff];
+  const zeros5 = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
+  if (zeros5 && (g5 === 0xffff || g5 === 0) && isPrivateV4(embedded)) return true;
+  return g0 === 0x64 && g1 === 0xff9b && isPrivateV4(embedded); // NAT64
+}
+
+/** Endereço bloqueado conforme o modo: o padrão libera rede privada, o estrito não. */
+const isBlockedFor = (address: string, allowPrivate: boolean) =>
+  isBlockedAddress(address) || (!allowPrivate && isPrivateAddress(address));
+
+/** Nome de host bloqueado conforme o modo. */
+const isBlockedName = (host: string, allowPrivate: boolean) =>
+  BLOCKED_NAMES.has(host) || (!allowPrivate && isInternalName(host));
+
 /**
  * Link-local (v4/v6), 0.0.0.0/8, `::` (não especificado), metadados de nuvem (AWS IPv6,
  * Alibaba, Oracle) e formas IPv4 mapeadas/compatíveis/NAT64. Privado e loopback passam.
@@ -100,17 +146,18 @@ export function isBlockedAddress(address: string): boolean {
  */
 export async function assertSafeBaseUrl(
   url: string,
-  opts: { lookup?: LookupAll; allowUnresolved?: boolean } = {},
+  opts: { lookup?: LookupAll; allowUnresolved?: boolean; allowPrivate?: boolean } = {},
 ): Promise<void> {
+  const allowPrivate = opts.allowPrivate ?? true;
   let host: string;
   try {
     host = normalizeHost(new URL(url).hostname);
   } catch {
     throw new UnsafeBaseUrlError();
   }
-  if (BLOCKED_NAMES.has(host)) throw new UnsafeBaseUrlError();
+  if (isBlockedName(host, allowPrivate)) throw new UnsafeBaseUrlError();
   if (isIP(host)) {
-    if (isBlockedAddress(host)) throw new UnsafeBaseUrlError();
+    if (isBlockedFor(host, allowPrivate)) throw new UnsafeBaseUrlError();
     return;
   }
   let addresses: { address: string }[];
@@ -120,20 +167,20 @@ export async function assertSafeBaseUrl(
     if (opts.allowUnresolved) return;
     throw err;
   }
-  if (addresses.some((a) => isBlockedAddress(a.address))) throw new UnsafeBaseUrlError();
+  if (addresses.some((a) => isBlockedFor(a.address, allowPrivate))) throw new UnsafeBaseUrlError();
 }
 
 /** `lookup` do `net.connect`: resolve, recusa se algum endereço for bloqueado, devolve só os conferidos. */
-function guardedLookup(lookup: LookupAll): LookupFunction {
+function guardedLookup(lookup: LookupAll, allowPrivate: boolean): LookupFunction {
   return (hostname, options, callback) => {
     const cb = callback as (err: Error | null, address: unknown, family?: number) => void;
     const host = normalizeHost(hostname);
-    if (BLOCKED_NAMES.has(host)) return cb(new UnsafeBaseUrlError(), "");
+    if (isBlockedName(host, allowPrivate)) return cb(new UnsafeBaseUrlError(), "");
     lookup(host).then(
       (found) => {
         const addresses = found.map((a) => ({ address: a.address, family: isIP(a.address) }));
         if (addresses.length === 0) return cb(new Error("ENOTFOUND"), "");
-        if (addresses.some((a) => a.family === 0 || isBlockedAddress(a.address))) {
+        if (addresses.some((a) => a.family === 0 || isBlockedFor(a.address, allowPrivate))) {
           return cb(new UnsafeBaseUrlError(), "");
         }
         const first = addresses[0] as { address: string; family: number };
@@ -150,12 +197,20 @@ function guardedLookup(lookup: LookupAll): LookupFunction {
  * são checados aqui (o `net.connect` não chama `lookup` para IP literal); nomes passam pelo
  * `guardedLookup` na própria conexão, sem segunda resolução.
  */
-export function createGuardedDispatcher(opts: { lookup?: LookupAll } = {}): Dispatcher {
-  const base = buildConnector({ lookup: guardedLookup(opts.lookup ?? defaultLookup) });
+export function createGuardedDispatcher(
+  opts: { lookup?: LookupAll; allowPrivate?: boolean } = {},
+): Dispatcher {
+  const allowPrivate = opts.allowPrivate ?? true;
+  const base = buildConnector({
+    lookup: guardedLookup(opts.lookup ?? defaultLookup, allowPrivate),
+  });
   return new Agent({
     connect: (options, callback) => {
       const host = normalizeHost(options.hostname);
-      if (BLOCKED_NAMES.has(host) || (isIP(host) !== 0 && isBlockedAddress(host))) {
+      if (
+        isBlockedName(host, allowPrivate) ||
+        (isIP(host) !== 0 && isBlockedFor(host, allowPrivate))
+      ) {
         return callback(new UnsafeBaseUrlError(), null);
       }
       return base(options, callback);
@@ -172,16 +227,23 @@ function findUnsafe(err: unknown): UnsafeBaseUrlError | null {
 
 /**
  * `fetch` para tudo que leva a chave (listagem e provedores do AI SDK): pré-checa o host,
- * conecta pelo dispatcher protegido e nunca segue redirecionamento.
+ * conecta pelo dispatcher protegido e nunca segue redirecionamento. Com `allowPrivate: false`
+ * (modo estrito, para URLs do dono como páginas de FAQ) recusa também rede privada, loopback,
+ * `fc00::/7` e `localhost`.
  *
  * TODO(Task 7): limitar o tamanho das respostas também aqui sem quebrar o streaming do chat;
  * por enquanto só as listagens (`getJson`) têm limite.
  */
-export function createGuardedFetch(opts: { lookup?: LookupAll } = {}): typeof fetch {
+export function createGuardedFetch(
+  opts: { lookup?: LookupAll; allowPrivate?: boolean } = {},
+): typeof fetch {
   const dispatcher = createGuardedDispatcher(opts);
   const guarded = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    await assertSafeBaseUrl(url, opts.lookup ? { lookup: opts.lookup } : {});
+    await assertSafeBaseUrl(url, {
+      ...(opts.lookup ? { lookup: opts.lookup } : {}),
+      ...(opts.allowPrivate === undefined ? {} : { allowPrivate: opts.allowPrivate }),
+    });
     try {
       return await undiciFetch(url, {
         ...(init as Parameters<typeof undiciFetch>[1]),

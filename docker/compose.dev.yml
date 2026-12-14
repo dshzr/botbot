@@ -33,6 +33,32 @@ services:
       timeout: 3s
       retries: 10
 
+  # Embeddings locais (padrão sem chave). A API compatível com OpenAI fica em
+  # http://127.0.0.1:11434/v1.
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Baixa o bge-m3 (~1,2 GB, só na primeira vez) e sai.
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "bge-m3"]
+    restart: "no"
+
 volumes:
   postgres-data:
   valkey-data:
+  ollama-data:

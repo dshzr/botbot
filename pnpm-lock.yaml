@@ -182,6 +182,21 @@ importers:
 
   packages/knowledge:
     dependencies:
+      '@ai-sdk/google':
+        specifier: ^4.0.139
+        version: 4.0.139(zod@4.6.7)
+      '@ai-sdk/openai':
+        specifier: ^4.0.134
+        version: 4.0.134(zod@4.6.7)
+      '@ai-sdk/openai-compatible':
+        specifier: ^3.0.105
+        version: 3.0.105(zod@4.6.7)
+      '@botbot/agent':
+        specifier: workspace:*
+        version: link:../agent
+      ai:
+        specifier: ^7.1.5
+        version: 7.1.5(zod@4.6.7)
       cheerio:
         specifier: 1.2.0
         version: 1.2.0

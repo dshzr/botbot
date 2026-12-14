@@ -11,10 +11,14 @@ Node 22.19 ou mais novo (`.nvmrc`; o `undici` 8 exige >=22.19), pnpm 11, Docker.
 ```bash
 pnpm install
 cp .env.example .env   # preencher BOTBOT_MASTER_KEY e BETTER_AUTH_SECRET
-pnpm db:up             # Postgres 17 (pgvector) e Valkey
+pnpm db:up             # Postgres 17 (pgvector), Valkey e Ollama (bge-m3)
 pnpm db:migrate        # cria as tabelas (a API não roda migrations ao subir)
 pnpm dev               # painel em http://localhost:3000, API em :3001
 ```
+
+Na primeira vez, o serviço `ollama-pull` baixa o modelo de embeddings `bge-m3` (cerca de 1,2 GB;
+leva alguns minutos conforme a conexão). Os embeddings do FAQ só funcionam depois que ele termina
+(`docker compose -f docker/compose.dev.yml logs ollama-pull`).
 
 A primeira tela é `/configurar`: cria o dono e o workspace (só funciona uma vez). Se
 `SETUP_TOKEN` estiver definido no `.env`, a tela pede esse token (obrigatório em produção;

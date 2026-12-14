@@ -1,4 +1,13 @@
 export { chunkSections, entryToChunk } from "./chunk.ts";
+export {
+  createEmbedder,
+  EMBED_BATCH_SIZE,
+  EMBEDDING_DIMS,
+  type Embedder,
+  EmbeddingError,
+  type EmbeddingErrorCode,
+  type EmbeddingTarget,
+} from "./embedder.ts";
 export { extractText } from "./extract.ts";
 export { htmlToSections } from "./html.ts";
 export {
