@@ -154,8 +154,8 @@ bundle do widget (sem React).
 
 - [ ] **Step 1: Testes** — horário 08:00–18:00 em `America/Sao_Paulo`: 17:59:59 dentro, 18:00:00 fora,
   domingo sem faixa fora; virada de dia com faixa 22:00–02:00; `shouldBotReply` para cada motivo;
-  "Quero falar com ATENDENTE" casa `atendente`, "atendentes" não casa "atendente"? (decidir: casa
-  palavra inteira, então não casa — teste fixa isso); sequência de "não sei" com limite 2 dispara no
+  "Quero falar com ATENDENTE" casa `atendente`, "Atendênte" também (sem acento), e "atendentes" não
+  casa `atendente` (palavra inteira); sequência de "não sei" com limite 2 dispara no
   segundo; resumo com 10 mensagens traz só as 6 últimas e respeita 800 caracteres; `{{nome}}` com
   "Maria Souza" vira "Maria".
 - [ ] **Step 2–4.** · **Step 5: Commit** · `git commit -m "feat(core): regras de horário, envio, passagem para humano e respostas rápidas"`
@@ -200,8 +200,8 @@ bundle do widget (sem React).
   duplicata não gera turno; palavra-chave "humano" → conversa `humano`, contato recebe a mensagem de
   passagem, modelo não é chamado; humano assume durante um turno `#lento` → nenhuma resposta do bot
   gravada; trava presa de um worker morto expira e a conversa é processada uma vez só; limite por
-  hora atingido → `skipped_reason = "limite_por_hora"` e nada enviado; caixa fora do horário no modo
-  `bot_fora_do_horario`... dentro do horário → não responde, e fora → responde; duas respostas "não
+  hora atingido → `skipped_reason = "limite_por_hora"` e nada enviado; caixa no modo
+  `bot_fora_do_horario`: dentro do horário o bot não responde, fora do horário responde; duas respostas "não
   sei" seguidas com limite 2 → handoff; falha da entrega → mensagem `erro` depois de 3 tentativas;
   boas-vindas enviadas só na primeira mensagem; conversa encerrada + nova mensagem → conversa nova
   com o resumo da anterior no contexto.
