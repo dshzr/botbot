@@ -1,0 +1,76 @@
+import { randomBytes } from "node:crypto";
+import { Writable } from "node:stream";
+import { loadMasterKeys } from "@botbot/core";
+import { useTestDb } from "@botbot/db/testing";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll } from "vitest";
+import type { Env } from "../src/env.ts";
+import { buildServer } from "../src/server.ts";
+
+export const WEB_URL = "http://localhost:3000";
+
+export function testEnv(overrides: Partial<Env> = {}): Env {
+  return {
+    NODE_ENV: "test",
+    LOG_LEVEL: "info",
+    DATABASE_URL: "postgres://unused",
+    BETTER_AUTH_SECRET: randomBytes(32).toString("base64"),
+    BOTBOT_MASTER_KEY: randomBytes(32).toString("base64"),
+    API_URL: "http://localhost:3001",
+    WEB_URL,
+    ...overrides,
+  };
+}
+
+/** Coleta as linhas de log do pino para inspeção nos testes. */
+export class LogCapture extends Writable {
+  lines: string[] = [];
+  override _write(chunk: Buffer, _enc: BufferEncoding, cb: () => void) {
+    this.lines.push(...chunk.toString().split("\n").filter(Boolean));
+    cb();
+  }
+  get text() {
+    return this.lines.join("\n");
+  }
+}
+
+/** Servidor com banco temporário próprio (um por arquivo de teste). */
+export function useTestServer(overrides: Partial<Env> = {}) {
+  const t = useTestDb();
+  const logs = new LogCapture();
+  let app: FastifyInstance;
+
+  beforeAll(async () => {
+    const env = testEnv(overrides);
+    app = buildServer({ db: t.db(), keys: loadMasterKeys(env), env, logStream: logs });
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  return { app: () => app, db: t.db, logs };
+}
+
+export const owner = {
+  name: "Wellington",
+  email: "dono@example.com",
+  password: "senha-forte-123",
+  workspaceName: "Minha empresa",
+};
+
+/** Cookie `nome=valor` das respostas `set-cookie` (sem atributos). */
+export function cookieHeader(setCookie: string | string[] | undefined): string {
+  const list = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
+  return list.map((c) => c.split(";")[0]).join("; ");
+}
+
+export async function login(app: FastifyInstance, email = owner.email, password = owner.password) {
+  return app.inject({
+    method: "POST",
+    url: "/api/auth/sign-in/email",
+    headers: { origin: WEB_URL },
+    payload: { email, password },
+  });
+}

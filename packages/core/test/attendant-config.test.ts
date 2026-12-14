@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AttendantConfigSchema, defaultAttendantConfig } from "../src/attendant-config";
+import { AttendantConfigSchema, defaultAttendantConfig } from "../src/attendant-config.ts";
 
 describe("AttendantConfigSchema", () => {
   it("o padrão é válido e tem os valores da spec 6.1", () => {

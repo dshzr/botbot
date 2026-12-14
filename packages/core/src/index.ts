@@ -4,7 +4,7 @@ export {
   AttendantConfigSchema,
   defaultAttendantConfig,
   UNKNOWN_ANSWER_MESSAGE,
-} from "./attendant-config";
+} from "./attendant-config.ts";
 export {
   decryptSecret,
   encryptSecret,
@@ -12,4 +12,4 @@ export {
   loadMasterKeys,
   type MasterKey,
   type MasterKeys,
-} from "./crypto";
+} from "./crypto.ts";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newId, scoped } from "../src/index.ts";
-import { makeWorkspace, useTestDb } from "./helpers.ts";
+import { makeWorkspace, useTestDb } from "../src/testing.ts";
 
 const t = useTestDb();
 

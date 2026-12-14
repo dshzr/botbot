@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { afterAll, beforeAll } from "vitest";
-import { createDb, type Db, runMigrations, workspaces } from "../src/index.ts";
+import { createDb, type Db, runMigrations, workspaces } from "./index.ts";
 
 function adminUrl(): string {
   if (!process.env.DATABASE_URL) {

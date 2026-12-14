@@ -6,7 +6,7 @@ import {
   last4,
   loadMasterKeys,
   type MasterKeys,
-} from "../src/crypto";
+} from "../src/crypto.ts";
 
 const mk = (): Buffer => randomBytes(32);
 const keyId = (k: Buffer) => createHash("sha256").update(k).digest("hex").slice(0, 8);

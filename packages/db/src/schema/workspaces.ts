@@ -1,5 +1,6 @@
 import { index, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { newId } from "../ids.ts";
+import { user } from "./auth.ts";
 
 export const workspaces = pgTable("workspaces", {
   id: uuid("id").primaryKey().$defaultFn(newId),
@@ -9,14 +10,15 @@ export const workspaces = pgTable("workspaces", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// user_id sem FK: a tabela de usuários do Better Auth chega na Task 5.
 export const memberships = pgTable(
   "memberships",
   {
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    userId: text("user_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
     role: text("role", { enum: ["owner"] })
       .notNull()
       .default("owner"),
