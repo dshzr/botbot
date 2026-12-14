@@ -71,9 +71,15 @@ function parseV6(a: string): number[] | null {
 const isBlockedV4 = (v4: number[]) =>
   (v4[0] === 169 && v4[1] === 254) || v4[0] === 0 || BLOCKED_V4.has(v4.join("."));
 
-/** Rede privada e loopback IPv4: 10/8, 172.16/12, 192.168/16, 127/8. */
+/**
+ * Modo estrito, IPv4: 10/8, 172.16/12, 192.168/16, 127/8, CGNAT 100.64/10, testes de
+ * desempenho 198.18/15, multicast 224/4, reservado 240/4 e broadcast 255.255.255.255.
+ */
 const isPrivateV4 = (v4: number[]) =>
   v4[0] === 10 ||
+  (v4[0] === 100 && (v4[1] ?? 0) >= 64 && (v4[1] ?? 0) <= 127) ||
+  (v4[0] === 198 && (v4[1] ?? 0) >= 18 && (v4[1] ?? 0) <= 19) ||
+  (v4[0] ?? 0) >= 224 ||
   v4[0] === 127 ||
   (v4[0] === 172 && (v4[1] ?? 0) >= 16 && (v4[1] ?? 0) <= 31) ||
   (v4[0] === 192 && v4[1] === 168);
@@ -103,6 +109,7 @@ function isPrivateAddress(address: string): boolean {
     return true; // ::1
   }
   if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7
+  if ((g0 & 0xff00) === 0xff00) return true; // ff00::/8 (multicast)
   const embedded = [g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff];
   const zeros5 = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
   if (zeros5 && (g5 === 0xffff || g5 === 0) && isPrivateV4(embedded)) return true;

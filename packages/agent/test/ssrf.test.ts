@@ -35,6 +35,28 @@ describe("modo estrito (allowPrivate: false)", () => {
     await expect(f("http://intranet.exemplo.com/")).rejects.toBeInstanceOf(UnsafeBaseUrlError);
   });
 
+  it("recusa CGNAT, 198.18/15, multicast e broadcast (só no estrito)", async () => {
+    for (const url of [
+      "http://100.64.0.1/",
+      "http://100.127.255.254/",
+      "http://198.18.0.1/",
+      "http://198.19.255.1/",
+      "http://224.0.0.1/",
+      "http://239.255.255.250/",
+      "http://255.255.255.255/",
+      "http://[ff02::1]/",
+    ]) {
+      await expect(strict(url), url).rejects.toBeInstanceOf(UnsafeBaseUrlError);
+      await expect(assertSafeBaseUrl(url, { allowPrivate: false }), url).rejects.toBeInstanceOf(
+        UnsafeBaseUrlError,
+      );
+    }
+    for (const url of ["http://100.63.0.1/", "http://100.128.0.1/", "http://198.20.0.1/"]) {
+      await expect(assertSafeBaseUrl(url, { allowPrivate: false }), url).resolves.toBeUndefined();
+    }
+    await expect(assertSafeBaseUrl("http://100.64.0.1/")).resolves.toBeUndefined();
+  });
+
   it("não recusa 172.32 (fora de 172.16/12)", async () => {
     await expect(
       assertSafeBaseUrl("http://172.32.0.1/", { allowPrivate: false }),
