@@ -57,9 +57,19 @@ describe("searchKnowledge", () => {
   it("corta resultados abaixo de minScore", async () => {
     const { db, ws, faq } = await seed();
     const deps = { db, workspaceId: ws.id, embedder };
-    const all = await searchKnowledge(deps, { faqIds: [faq.id], query: "Pix", minScore: 0 });
+    const all = await searchKnowledge(deps, {
+      faqIds: [faq.id],
+      query: "Pix",
+      minScore: 0,
+      minSimilarity: -1,
+    });
     expect(all.length).toBeGreaterThan(1);
-    const cut = await searchKnowledge(deps, { faqIds: [faq.id], query: "Pix", minScore: 0.02 });
+    const cut = await searchKnowledge(deps, {
+      faqIds: [faq.id],
+      query: "Pix",
+      minScore: 0.02,
+      minSimilarity: -1,
+    });
     expect(cut.every((h) => h.score >= 0.02)).toBe(true);
     expect(cut.length).toBeLessThan(all.length);
   });
@@ -68,7 +78,7 @@ describe("searchKnowledge", () => {
     const { db, ws, faq } = await seed();
     const hits = await searchKnowledge(
       { db, workspaceId: ws.id, embedder },
-      { faqIds: [faq.id], query: "Pix", minScore: 0, limit: 2 },
+      { faqIds: [faq.id], query: "Pix", minScore: 0, minSimilarity: -1, limit: 2 },
     );
     expect(hits).toHaveLength(2);
   });
@@ -77,7 +87,7 @@ describe("searchKnowledge", () => {
     const { db, other, faq } = await seed();
     const hits = await searchKnowledge(
       { db, workspaceId: other.id, embedder },
-      { faqIds: [faq.id], query: "Pix", minScore: 0 },
+      { faqIds: [faq.id], query: "Pix", minScore: 0, minSimilarity: -1 },
     );
     expect(hits).toEqual([]);
   });
@@ -89,5 +99,37 @@ describe("searchKnowledge", () => {
     expect(await searchKnowledge(deps, { faqIds: [], query: "Pix" })).toEqual([]);
     expect(await searchKnowledge(deps, { faqIds: [faq.id], query: "   " })).toEqual([]);
     expect(spy.embed).not.toHaveBeenCalled();
+  });
+
+  it("com os padrões, acha pelo vetor mesmo sem palavra em comum e descarta o que está longe", async () => {
+    const db = t.db();
+    const ws = await makeWorkspace(db, "C");
+    const s = scoped(db, ws.id);
+    const faq = await s.faqs.insert({ name: "Geral" });
+    const src = await s.knowledgeSources.insert({ faqId: faq.id, kind: "url", title: "Site" });
+    const vec = (...hot: number[]) => {
+      const v = new Array<number>(1024).fill(0);
+      for (const i of hot) v[i] = 1;
+      return v;
+    };
+    const mk = (text: string, embedding: number[]) => ({
+      text,
+      title: null,
+      page: null,
+      tokens: 8,
+      embedding,
+      embeddingModel: "stub",
+    });
+    await s.knowledgeChunks.replaceForSource(src.id, [
+      mk("expediente das 8h às 18h", vec(0, 1)),
+      mk("entregamos em todo o Brasil", vec(500)),
+    ]);
+    // cosseno 0,707 com o primeiro e 0 com o segundo; nenhuma palavra da pergunta aparece nos textos
+    const stub: Embedder = { model: "stub", embed: async () => [vec(0, 2)] };
+    const hits = await searchKnowledge(
+      { db, workspaceId: ws.id, embedder: stub },
+      { faqIds: [faq.id], query: "que horas vocês abrem" },
+    );
+    expect(hits.map((h) => h.text)).toEqual(["expediente das 8h às 18h"]);
   });
 });

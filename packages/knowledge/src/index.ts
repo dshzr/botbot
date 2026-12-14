@@ -12,6 +12,7 @@ export { extractText } from "./extract.ts";
 export { htmlToSections } from "./html.ts";
 export {
   DEFAULT_MIN_SCORE,
+  DEFAULT_MIN_SIMILARITY,
   DEFAULT_SEARCH_LIMIT,
   type SearchHit,
   searchKnowledge,

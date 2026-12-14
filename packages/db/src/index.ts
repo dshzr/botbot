@@ -7,6 +7,7 @@ export { migrationsFolder, runMigrations } from "./migrate.ts";
 export * from "./schema/index.ts";
 export {
   type AttendantPatch,
+  DEFAULT_MIN_SIMILARITY,
   type FaqEntryPatch,
   type FaqPatch,
   type HybridSearchInput,

@@ -1,11 +1,12 @@
-import { type DbExecutor, type SearchHit, scoped } from "@botbot/db";
+import { type DbExecutor, DEFAULT_MIN_SIMILARITY, type SearchHit, scoped } from "@botbot/db";
 import type { Embedder } from "./embedder.ts";
 
 export type { SearchHit };
 
 export const DEFAULT_SEARCH_LIMIT = 6;
-/** Pontuação mínima (RRF, k = 60): um trecho que só aparece em 20º lugar de um lado fica abaixo. */
-export const DEFAULT_MIN_SCORE = 0.02;
+/** Pontuação mínima (RRF, k = 60): ficar entre os 20 primeiros de um dos lados já basta. */
+export const DEFAULT_MIN_SCORE = 1 / (60 + 20);
+export { DEFAULT_MIN_SIMILARITY };
 
 /**
  * Busca nos FAQs do workspace: embeda a consulta, roda a busca híbrida e corta o que ficou
@@ -14,7 +15,13 @@ export const DEFAULT_MIN_SCORE = 0.02;
  */
 export async function searchKnowledge(
   deps: { db: DbExecutor; workspaceId: string; embedder: Embedder },
-  input: { faqIds: string[]; query: string; limit?: number; minScore?: number },
+  input: {
+    faqIds: string[];
+    query: string;
+    limit?: number;
+    minScore?: number;
+    minSimilarity?: number;
+  },
 ): Promise<SearchHit[]> {
   const query = input.query.trim();
   if (input.faqIds.length === 0 || query === "") return [];
@@ -26,6 +33,7 @@ export async function searchKnowledge(
     embeddingModel: deps.embedder.model,
     text: query,
     limit: input.limit ?? DEFAULT_SEARCH_LIMIT,
+    minSimilarity: input.minSimilarity ?? DEFAULT_MIN_SIMILARITY,
   });
   const min = input.minScore ?? DEFAULT_MIN_SCORE;
   return hits.filter((h) => h.score >= min);

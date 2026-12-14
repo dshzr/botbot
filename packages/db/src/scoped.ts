@@ -49,11 +49,14 @@ export type HybridSearchInput = {
   embeddingModel: string;
   text: string;
   limit: number;
+  /** Só entram no ranking vetorial pedaços com similaridade de cosseno >= isto. */
+  minSimilarity?: number;
 };
 
 /** Candidatos por lado (vetorial e textual) antes de combinar. */
 const SEARCH_CANDIDATES = 20;
 const RRF_K = 60;
+export const DEFAULT_MIN_SIMILARITY = 0.3;
 
 /** A fonte ou entrada não existe mais (apagada enquanto era indexada) neste workspace. */
 export class ParentGoneError extends Error {
@@ -479,14 +482,18 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           score: number;
         }>(sql`
           with vec as (
-            select id, row_number() over (order by embedding <=> ${vector}::vector) as pos
-            from knowledge_chunks
-            where workspace_id = ${workspaceId}::uuid
-              and faq_id in (${ids})
-              and embedding_model = ${input.embeddingModel}
-              and embedding is not null
-            order by embedding <=> ${vector}::vector
-            limit ${SEARCH_CANDIDATES}
+            select id, row_number() over (order by dist) as pos
+            from (
+              select id, embedding <=> ${vector}::vector as dist
+              from knowledge_chunks
+              where workspace_id = ${workspaceId}::uuid
+                and faq_id in (${ids})
+                and embedding_model = ${input.embeddingModel}
+                and embedding is not null
+              order by embedding <=> ${vector}::vector
+              limit ${SEARCH_CANDIDATES}
+            ) nearest
+            where dist <= ${1 - (input.minSimilarity ?? DEFAULT_MIN_SIMILARITY)}
           ),
           txt as (
             select id, row_number() over (order by ts_rank_cd(tsv, q) desc, id) as pos
