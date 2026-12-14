@@ -33,6 +33,7 @@ Object.assign(process.env, {
   BOTBOT_MASTER_KEY: E2E_MASTER_KEY,
   VALKEY_URL: e2eValkeyUrl(E2E_VALKEY_DB),
   FILES_DIR: E2E_FILES_DIR,
+  EMBEDDINGS_FAKE: "1",
   LOGIN_RATE_LIMIT: "50",
   LOG_LEVEL: "warn",
 });

@@ -75,9 +75,6 @@ test("liga o FAQ ao atendente, vê o trecho usado no teste e troca o modelo de e
     await page.goto("/configuracoes");
     await page.getByRole("link", { name: /Embeddings/ }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Embeddings" })).toBeVisible();
-    await page
-      .getByLabel("Onde gerar")
-      .selectOption({ label: "Provedor do FAQ no atendente (fake)" });
     await page.getByLabel("Modelo", { exact: true }).fill("fake-outro-modelo");
     await page.getByRole("button", { name: "Salvar", exact: true }).click();
     await expect(page.getByText("Embeddings salvos.")).toBeVisible();

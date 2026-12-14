@@ -24,18 +24,12 @@ export function KnowledgeSection({ draft, update }: SectionProps) {
       .then((rows) => {
         if (!alive) return;
         setFaqs(rows);
-        // Um FAQ apagado não pode ir no PUT (a API recusa com `faq_invalido`).
-        const known = new Set(rows.map((f) => f.id));
-        update((d) => {
-          const kept = d.config.knowledge.faqIds.filter((id) => known.has(id));
-          if (kept.length !== d.config.knowledge.faqIds.length) d.config.knowledge.faqIds = kept;
-        });
       })
       .catch((err) => alive && setFailure(errorMessage(err, "Não consegui carregar os FAQs.")));
     return () => {
       alive = false;
     };
-  }, [update]);
+  }, []);
 
   function toggle(id: string, on: boolean) {
     update((d) => {

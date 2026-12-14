@@ -147,9 +147,17 @@ export function AttendantEditor({
     }
     setSaving(true);
     try {
+      const payload = toPayload(sent);
+      // Um FAQ apagado não pode ir no PUT (a API recusa com `faq_invalido`).
+      if (payload.config.knowledge.faqIds.length > 0) {
+        const known = new Set((await apiFetch<{ id: string }[]>("/api/faqs")).map((f) => f.id));
+        payload.config.knowledge.faqIds = payload.config.knowledge.faqIds.filter((id) =>
+          known.has(id),
+        );
+      }
       const detail = await apiFetch<AttendantDetail>(`/api/attendants/${initial.id}`, {
         method: "PUT",
-        body: toPayload(sent),
+        body: payload,
       });
       apply(detail, sent);
       toast.success(`Versão ${detail.version.number} salva`);
