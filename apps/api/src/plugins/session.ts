@@ -1,7 +1,8 @@
 import type { Db } from "@botbot/db";
 import { fromNodeHeaders } from "better-auth/node";
+import type { FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
-import type { Auth } from "../auth.ts";
+import { AUTH_BASE_PATH, type Auth } from "../auth.ts";
 import { findMembershipOf, type Identity, type Role } from "../services/bootstrap.ts";
 
 export type RequestCtx = { userId: string; workspaceId: string; role: Role };
@@ -24,16 +25,66 @@ declare module "fastify" {
  * crua, que pode vir com `%XX`). Requisição sem rota também exige sessão: sem cookie a
  * resposta é 401, sem revelar quais rotas existem; com sessão segue para o 404.
  */
-export const sessionPlugin = fp<{ auth: Auth; db: Db }>(async (app, { auth, db }) => {
+const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** A requisição traz corpo (mesmo vazio declarado não conta). */
+function hasBody(request: FastifyRequest): boolean {
+  const length = request.headers["content-length"];
+  if (length !== undefined) return Number(length) > 0;
+  return request.headers["transfer-encoding"] !== undefined;
+}
+
+function isJson(contentType: string | undefined): boolean {
+  return contentType?.split(";")[0]?.trim().toLowerCase() === "application/json";
+}
+
+export const sessionPlugin = fp<{ auth: Auth; db: Db; webUrl: string }>(async (app, opts) => {
+  const { auth, db } = opts;
+  const webOrigin = new URL(opts.webUrl).origin;
   app.decorateRequest("ctx", null as unknown as RequestCtx);
   app.decorateRequest("identity", null as unknown as Identity);
 
+  /**
+   * CSRF (spec §11), além do cookie SameSite=Lax: em métodos que mudam estado, `Origin`
+   * presente e diferente do painel → 403; corpo que não seja JSON → 415 (bloqueia os
+   * "simple requests" entre sites: text/plain e formulários). `/api/auth/*` fica de fora: o
+   * Better Auth confere a origem com `trustedOrigins`. Upload multipart, quando existir,
+   * precisará de exceção explícita aqui.
+   */
   app.addHook("onRequest", async (request, reply) => {
+    if (!STATE_CHANGING.has(request.method)) return;
+    const route = request.routeOptions.url;
+    if (route === AUTH_BASE_PATH || route?.startsWith(`${AUTH_BASE_PATH}/`)) return;
+    const origin = request.headers.origin;
+    if (origin !== undefined && origin !== webOrigin) {
+      return reply.code(403).send({ error: "bad_origin" });
+    }
+    if (hasBody(request) && !isJson(request.headers["content-type"])) {
+      return reply.code(415).send({ error: "unsupported_media_type" });
+    }
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    if (reply.sent) return;
     if (request.routeOptions.config?.public === true) return;
     // Preflight do CORS: o @fastify/cors responde antes; aqui só por garantia.
     if (request.method === "OPTIONS" && request.headers["access-control-request-method"]) return;
 
-    const found = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
+    // `returnHeaders`: quando a sessão passa de `updateAge` (1 dia), o Better Auth estende o
+    // vencimento e devolve o cookie novo — sem repassá-lo, o dono cairia a cada 7 dias.
+    let found: Awaited<ReturnType<typeof auth.api.getSession>>;
+    try {
+      const result = await auth.api.getSession({
+        headers: fromNodeHeaders(request.headers),
+        returnHeaders: true,
+      });
+      found = result.response;
+      const cookies = result.headers?.getSetCookie() ?? [];
+      if (cookies.length > 0) reply.header("set-cookie", cookies);
+    } catch {
+      // Ex.: sessão apagada no meio da renovação.
+      found = null;
+    }
     if (!found) return reply.code(401).send({ error: "unauthorized" });
     const membership = await findMembershipOf(db, found.user.id);
     if (!membership) return reply.code(401).send({ error: "unauthorized" });

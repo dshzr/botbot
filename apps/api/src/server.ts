@@ -63,7 +63,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
-  app.register(sessionPlugin, { auth, db });
+  app.register(sessionPlugin, { auth, db, webUrl: env.WEB_URL });
   app.register(authRoutes, { auth, env });
   app.register(setupRoutes, { db, auth, env });
   app.register(meRoutes);
