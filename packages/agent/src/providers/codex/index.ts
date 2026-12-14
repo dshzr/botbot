@@ -24,7 +24,11 @@ export type ChatgptSubscriptionDeps = {
   tmpRoot?: string;
   /** Roda o binário para `login status`/`--version`; padrão: o `codex` fixado. */
   cli?: CodexCli;
+  /** Limite de `listModels` (initialize + account/read + model/list), em ms; padrão 30 s. */
+  listModelsTimeoutMs?: number;
 };
+
+const LIST_MODELS_TIMEOUT_MS = 30_000;
 
 export function chatgptSubscriptionProvider(deps: ChatgptSubscriptionDeps): AgentProvider {
   const tmpRoot = deps.tmpRoot ?? tmpdir();
@@ -42,7 +46,14 @@ export function chatgptSubscriptionProvider(deps: ChatgptSubscriptionDeps): Agen
         cwd: dirs.cwd,
         handlers: { onNotification() {}, onServerRequest: denyServerRequest },
       });
-      try {
+      let timer: NodeJS.Timeout | undefined;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("tempo esgotado ao listar os modelos do ChatGPT")),
+          deps.listModelsTimeoutMs ?? LIST_MODELS_TIMEOUT_MS,
+        );
+      });
+      const list = async (): Promise<ModelInfo[]> => {
         await client.request("initialize", {
           clientInfo: { name: "botbot", title: null, version: "1.0.0" },
           capabilities: { experimentalApi: false, requestAttestation: false },
@@ -72,7 +83,11 @@ export function chatgptSubscriptionProvider(deps: ChatgptSubscriptionDeps): Agen
           cursor = page.nextCursor;
         } while (cursor);
         return models;
+      };
+      try {
+        return await Promise.race([list(), deadline]);
       } finally {
+        clearTimeout(timer);
         await client.close();
         await dirs.dispose();
       }

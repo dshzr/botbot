@@ -228,6 +228,18 @@ describe("assinatura do ChatGPT: autenticação", () => {
     expect(err).toBeInstanceOf(SubscriptionNotConnectedError);
   });
 
+  it("sem texto final, usa o que o modelo mandou por message_user", async () => {
+    const f = fake({ turn: "message_user", text: "resposta pelo message_user" });
+    const result = await provider(f.bin).runAttempt(request());
+    expect(result.text).toBe("resposta pelo message_user");
+  });
+
+  it("sem texto nenhum devolve vazio (o runTurn transforma em transferência)", async () => {
+    const f = fake({ turn: "empty" });
+    const result = await provider(f.bin).runAttempt(request());
+    expect(result.text).toBe("");
+  });
+
   it("outro erro do turno é um erro comum", async () => {
     const f = fake({ turn: "failed" });
     const err = await provider(f.bin)
@@ -297,6 +309,19 @@ describe("assinatura do ChatGPT: modelos e conexão", () => {
     expect(models.map((m) => m.id)).toEqual(["gpt-5", "gpt-5-mini"]);
     expect(models[0]).toMatchObject({ label: "GPT-5", vision: true, tools: true });
     expect(models[1]?.vision).toBe(false);
+    expect(alive(serverPid(f))).toBe(false);
+    expect(readdirSync(tmpRoot)).toEqual([]);
+  });
+
+  it("listModels respeita o limite de tempo: mata o processo e limpa", async () => {
+    const f = fake({ hangModels: true });
+    const p = chatgptSubscriptionProvider({
+      dirs: { codex: codexDir },
+      bin: f.bin,
+      tmpRoot,
+      listModelsTimeoutMs: 300,
+    });
+    await expect(p.listModels()).rejects.toThrow(/tempo esgotado/);
     expect(alive(serverPid(f))).toBe(false);
     expect(readdirSync(tmpRoot)).toEqual([]);
   });

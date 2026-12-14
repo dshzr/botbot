@@ -11,6 +11,10 @@ export const NOT_CONNECTED_MESSAGE = "A conta do ChatGPT não está conectada";
 export const MCP_SERVER_NAME = "botbot";
 
 /**
+ * Por que sobram `message_user` e as `*_mcp_resource*`: o 0.177.4 não tem flag para tirá-las (testado com
+ * o binário). `message_user` só traz `request_user_input`, que no modo padrão responde "unavailable" e não
+ * executa nada; as de recurso MCP só leem recursos do MCP `botbot`, que não tem nenhum.
+ *
  * Ferramentas nativas do Codex desligadas pelos flags de funcionalidade (`--disable <nome>`, os
  * mesmos de `codex features list`). Conferido com o binário fixado: a lista de ferramentas enviada
  * ao modelo sobra só com `message_user` (mensagem ao usuário, não executa nada) e as do MCP `botbot`.
@@ -101,6 +105,8 @@ export async function runCodexAttempt(
       threadId: "",
       turnId: "",
       lastText: "",
+      /** Textos que o modelo mandou ao usuário pelo canal assíncrono (`message_user`). */
+      userMessages: [] as string[],
       deltas: "",
       steps: 0,
       hitStepLimit: false,
@@ -164,7 +170,11 @@ export async function runCodexAttempt(
     };
 
     function collectItem(item: ThreadItem): void {
-      if (item.type === "agentMessage" && item.text) state.lastText = item.text;
+      if (item.type !== "agentMessage" || !item.text) return;
+      // `delivery: "async"` marca o que o modelo enviou ao usuário pela ferramenta `message_user`
+      // (protocol/v2/AgentMessageDelivery.ts); o resto é a resposta final do turno.
+      if (item.delivery === "async") state.userMessages.push(item.text);
+      else state.lastText = item.text;
     }
     function recordError(e: { message: string; codexErrorInfo: unknown }): void {
       if (e.codexErrorInfo === AUTH_ERROR_INFO || AUTH_TEXT.test(e.message)) state.authError = true;
@@ -206,6 +216,8 @@ export async function runCodexAttempt(
       const thread = await c.request("thread/start", {
         model: req.modelId,
         cwd: dirs.cwd,
+        // O mais restrito que o enum `AskForApproval` gerado permite (`never` executaria sem perguntar):
+        // todo comando fora do conjunto confiável chega ao Botbot como pedido e é negado.
         approvalPolicy: "untrusted",
         sandbox: "read-only",
         baseInstructions: req.instructions,
@@ -229,13 +241,16 @@ export async function runCodexAttempt(
       await done;
     }
 
+    // Resposta vazia: vale o que o modelo mandou por `message_user`. Se não houver, devolve "" e o
+    // `runTurn` transforma resposta vazia em transferência (como no caminho do AI SDK).
+    const replyText = () => state.lastText || state.userMessages.join("\n\n") || state.deltas;
     req.signal.throwIfAborted();
     if (state.authError) throw new SubscriptionNotConnectedError(NOT_CONNECTED_MESSAGE);
     if (state.hitStepLimit) {
-      return { text: state.lastText || state.deltas, hitStepLimit: true, usage: state.usage };
+      return { text: replyText(), hitStepLimit: true, usage: state.usage };
     }
     if (state.error) throw new Error(`o ChatGPT falhou: ${state.error}`);
-    return { text: state.lastText || state.deltas, hitStepLimit: false, usage: state.usage };
+    return { text: replyText(), hitStepLimit: false, usage: state.usage };
   } finally {
     await client?.close();
     await bridge?.close();

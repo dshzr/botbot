@@ -13,8 +13,20 @@ type Scenario = {
   /** `account/read` devolve conta nula. */
   noAccount?: boolean;
   /** Depois do `turn/start`: o que fazer. */
-  turn?: "text" | "approvals" | "tool" | "unauthorized" | "failed" | "hang" | "steps" | "crash";
+  turn?:
+    | "text"
+    | "approvals"
+    | "tool"
+    | "unauthorized"
+    | "failed"
+    | "hang"
+    | "steps"
+    | "crash"
+    | "message_user"
+    | "empty";
   text?: string;
+  /** `model/list` nunca responde. */
+  hangModels?: boolean;
   steps?: number;
 };
 
@@ -155,6 +167,28 @@ async function runTurn(): Promise<void> {
     params: { threadId: THREAD, turn: { ...turnBase, status: "inProgress" } },
   });
   if (mode === "hang") return;
+  if (mode === "message_user" || mode === "empty") {
+    if (mode === "message_user") {
+      notify({
+        method: "item/completed",
+        params: {
+          threadId: THREAD,
+          turnId: TURN,
+          item: {
+            type: "agentMessage",
+            id: "m-async",
+            text: scenario.text ?? "via message_user",
+            phase: null,
+            delivery: "async",
+          },
+        },
+      } as unknown as ServerNotification);
+    }
+    say("");
+    usage(10, 1);
+    complete("completed");
+    return;
+  }
   if (mode === "crash") process.exit(3);
   if (mode === "unauthorized") {
     notify({
@@ -256,6 +290,7 @@ async function onMessage(msg: {
         requiresOpenaiAuth: true,
       });
     case "model/list":
+      if (scenario.hangModels) return;
       return reply({
         data: [
           {
