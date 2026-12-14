@@ -12,6 +12,38 @@
 - Os componentes de servidor do Next chamam a API pela rede interna (`API_URL`), repassando o cookie.
 - `WEB_URL` = domínio público (CORS e `trustedOrigins` do Better Auth).
 
+## Ambiente de produção por contêiner
+
+Antes de subir (ou atualizar) a `api`, rodar as migrations contra o banco de produção:
+`DATABASE_URL=… pnpm db:migrate` (ou `node packages/db/src/migrate.ts`). O `apps/api/src/index.ts`
+**não** aplica migrations; subir com o esquema desatualizado quebra as rotas.
+
+### `api` (Fastify)
+
+| Variável | Valor | Observação |
+|---|---|---|
+| `NODE_ENV` | `production` | cookies `Secure`; escuta em `0.0.0.0`; exige `SETUP_TOKEN` |
+| `DATABASE_URL` | URL do Postgres | rede interna |
+| `API_URL` | `https://<domínio público>` | base do Better Auth (`/api/auth`) e porta de escuta: sem porta na URL, escuta em 3001 |
+| `WEB_URL` | `https://<domínio público>` | origem do painel: CORS, `trustedOrigins` e a checagem de `Origin` (CSRF) |
+| `SETUP_TOKEN` | `openssl rand -base64 32` | **obrigatório**; pedido na tela `/configurar` |
+| `TRUST_PROXY` | `1` | ver a regra abaixo |
+| `BETTER_AUTH_SECRET` | `openssl rand -base64 32` | |
+| `BOTBOT_MASTER_KEY` | 32 bytes em base64 | `BOTBOT_MASTER_KEY_PREVIOUS` só durante rotação |
+| `LOG_LEVEL` | `info` | opcional |
+| `LOGIN_RATE_LIMIT` | `5` | opcional |
+
+### `web` (Next.js, `next start`)
+
+| Variável | Valor | Observação |
+|---|---|---|
+| `NODE_ENV` | `production` | desliga a reescrita `/api/*` do Next |
+| `API_URL` | `http://api:3001` (rede interna) | só para os componentes de servidor; o navegador usa `/api` no mesmo domínio |
+| `DEV_API_PROXY` | (vazio) | nunca ligar em produção |
+
+O mesmo nome `API_URL` tem papéis diferentes: na `api` é o endereço público/base do Better Auth e
+a porta de escuta; no `web` é o endereço interno pelo qual o servidor do Next chama a API.
+
 ## Regra do TRUST_PROXY (API)
 
 - Produção: `TRUST_PROXY=1` — exatamente um salto confiável, o proxy reverso, que acrescenta o IP real do

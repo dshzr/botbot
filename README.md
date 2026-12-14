@@ -4,7 +4,7 @@ Plataforma de atendentes de IA para atendimento ao cliente. Monorepo pnpm + Turb
 
 ## Requisitos
 
-Node 22 (`.nvmrc`), pnpm 11, Docker.
+Node 22.19 ou mais novo (`.nvmrc`; o `undici` 8 exige >=22.19), pnpm 11, Docker.
 
 ## Começando
 
@@ -12,7 +12,13 @@ Node 22 (`.nvmrc`), pnpm 11, Docker.
 pnpm install
 cp .env.example .env   # preencher BOTBOT_MASTER_KEY e BETTER_AUTH_SECRET
 pnpm db:up             # Postgres 17 (pgvector) e Valkey
+pnpm db:migrate        # cria as tabelas (a API não roda migrations ao subir)
+pnpm dev               # painel em http://localhost:3000, API em :3001
 ```
+
+A primeira tela é `/configurar`: cria o dono e o workspace (só funciona uma vez). Se
+`SETUP_TOKEN` estiver definido no `.env`, a tela pede esse token (obrigatório em produção;
+opcional em dev). Depois disso o login fica em `/entrar`.
 
 Se as portas 5432/6379 já estiverem em uso, ajuste `POSTGRES_PORT` e `VALKEY_PORT` no `.env`
 (e as portas em `DATABASE_URL`/`VALKEY_URL`). Os serviços só escutam em 127.0.0.1.
@@ -24,4 +30,5 @@ Se as portas 5432/6379 já estiverem em uso, ajuste `POSTGRES_PORT` e `VALKEY_PO
 - `pnpm lint`: Biome
 - `pnpm typecheck`: TypeScript (via Turborepo)
 - `pnpm db:up` / `pnpm db:down`: serviços de desenvolvimento
-- `pnpm db:migrate`: migrações (Task 2)
+- `pnpm db:migrate`: aplica as migrações em `DATABASE_URL`
+- `pnpm e2e`: Playwright (banco próprio `botbot_e2e`)
