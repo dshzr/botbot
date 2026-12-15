@@ -1,7 +1,17 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link as link_,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,6 +26,7 @@ import {
   CliUpdateError,
   type CliUpdater,
   createCliUpdater,
+  scanInstalledTree,
   versionMatches,
 } from "../src/services/cli-updates.ts";
 import { inspectNpmTarball, safeEntryPath, TarRejected } from "../src/services/tar-inspect.ts";
@@ -102,41 +113,84 @@ type RawEntry = {
   mode?: number;
   /** Corrompe o checksum do cabeçalho. */
   badChecksum?: boolean;
+  /** Corpo em bytes (no lugar de `body`). */
+  bodyBuf?: Buffer;
+  /** Tamanho gravado no ustar, quando diferente do corpo (para enganar quem lê só o ustar). */
+  size?: number;
+  /** Bloco(s) crus, sem cabeçalho nem preenchimento. */
+  raw?: Buffer;
 };
 
-/** Tarball ustar + gzip com as entradas exatamente como pedidas. */
-function rawTarball(entries: RawEntry[]): Buffer {
-  const blocks: Buffer[] = [];
+/** Um cabeçalho ustar de 512 bytes, com checksum certo (salvo `badChecksum`). */
+function headerBlock(e: RawEntry, size: number): Buffer {
   const field = (h: Buffer, off: number, len: number, value: string) => {
     h.write(value.slice(0, len), off, len, "utf8");
   };
   const octal = (n: number, len: number) => `${n.toString(8).padStart(len - 1, "0")}\0`;
+  const type = e.type ?? "0";
+  const h = Buffer.alloc(512);
+  field(h, 0, 100, e.name);
+  field(h, 100, 8, octal(e.mode ?? (type === "5" ? 0o755 : 0o644), 8));
+  field(h, 108, 8, octal(0, 8));
+  field(h, 116, 8, octal(0, 8));
+  field(h, 124, 12, octal(size, 12));
+  field(h, 136, 12, octal(0, 12));
+  field(h, 148, 8, "        ");
+  field(h, 156, 1, type);
+  field(h, 157, 100, e.linkname ?? "");
+  field(h, 257, 6, "ustar\0");
+  field(h, 263, 2, "00");
+  let sum = 0;
+  for (const b of h) sum += b;
+  field(h, 148, 8, `${(sum + (e.badChecksum ? 1 : 0)).toString(8).padStart(6, "0")}\0 `);
+  return h;
+}
+
+/** Tarball ustar + gzip com as entradas exatamente como pedidas. */
+function rawTarball(entries: RawEntry[]): Buffer {
+  const blocks: Buffer[] = [];
   for (const e of entries) {
-    const body = Buffer.from(e.body ?? "");
+    if (e.raw) {
+      blocks.push(e.raw);
+      continue;
+    }
+    const body = e.bodyBuf ?? Buffer.from(e.body ?? "");
     const type = e.type ?? "0";
     const hasBody = type === "0" || type === "x" || type === "g" || type === "L";
-    const h = Buffer.alloc(512);
-    field(h, 0, 100, e.name);
-    field(h, 100, 8, octal(e.mode ?? (type === "5" ? 0o755 : 0o644), 8));
-    field(h, 108, 8, octal(0, 8));
-    field(h, 116, 8, octal(0, 8));
-    field(h, 124, 12, octal(hasBody ? body.length : 0, 12));
-    field(h, 136, 12, octal(0, 12));
-    field(h, 148, 8, "        ");
-    field(h, 156, 1, type);
-    field(h, 157, 100, e.linkname ?? "");
-    field(h, 257, 6, "ustar\0");
-    field(h, 263, 2, "00");
-    let sum = 0;
-    for (const b of h) sum += b;
-    field(h, 148, 8, `${(sum + (e.badChecksum ? 1 : 0)).toString(8).padStart(6, "0")}\0 `);
-    blocks.push(h);
+    blocks.push(headerBlock(e, e.size ?? (hasBody ? body.length : 0)));
     if (hasBody && body.length > 0) {
       blocks.push(body, Buffer.alloc((512 - (body.length % 512)) % 512));
     }
   }
   blocks.push(Buffer.alloc(1024));
   return gzipSync(Buffer.concat(blocks));
+}
+
+/**
+ * PoC do QA (ciclo 2): pax `x` com `size=0` e, depois, `package/ok.txt` com 512 bytes no ustar
+ * cujo corpo é um cabeçalho de symlink. Quem honra o pax (node-tar, bsdtar) vê o symlink.
+ */
+function paxSizeZeroPoc(target: string): RawEntry[] {
+  return [
+    { name: "PaxHeader/ok.txt", type: "x", body: pax("size", "0") },
+    {
+      name: "package/ok.txt",
+      bodyBuf: headerBlock({ name: "package/evil_link", type: "2", linkname: target }, 0),
+    },
+  ];
+}
+
+/**
+ * Variante: pax `size=512` com 0 no ustar. Quem lê só o ustar vê `package/pad` (512 bytes) e pula
+ * o bloco seguinte; quem honra o pax lê `pad` como corpo e vê o symlink no bloco seguinte.
+ */
+function paxSizeBiggerPoc(target: string): RawEntry[] {
+  return [
+    { name: "PaxHeader/a.txt", type: "x", body: pax("size", "512") },
+    { name: "package/a.txt", size: 0 },
+    { raw: headerBlock({ name: "package/pad" }, 512), name: "" },
+    { raw: headerBlock({ name: "package/evil_link", type: "2", linkname: target }, 0), name: "" },
+  ];
 }
 
 /** Registro pax `"<tam> <chave>=<valor>\n"` (o tamanho conta a si mesmo). */
@@ -244,6 +298,26 @@ const leftovers = (dataDir: string, cli: string) =>
     ? readdirSync(binDir(dataDir, cli)).filter((n) => n.startsWith("."))
     : [];
 
+/** Caminhos com esse nome em qualquer lugar debaixo de `root`. */
+function namedAnywhere(root: string, name: string): string[] {
+  return (readdirSync(root, { recursive: true }) as string[]).filter(
+    (p) => p === name || p.endsWith(`/${name}`),
+  );
+}
+
+/** Symlinks debaixo de `root` cujo destino real sai de `root` (ou está quebrado). */
+async function escapingLinks(root: string): Promise<string[]> {
+  const realRoot = await realpath(root);
+  const out: string[] = [];
+  for (const rel of readdirSync(root, { recursive: true }) as string[]) {
+    const p = join(root, rel);
+    if (!lstatSync(p).isSymbolicLink()) continue;
+    const real = await realpath(p).catch(() => null);
+    if (!real || !(real === realRoot || real.startsWith(`${realRoot}/`))) out.push(rel);
+  }
+  return out;
+}
+
 async function runManaged(dataDir: string, cli: "claude" | "codex") {
   const bin = managedBin(dataDir, cli);
   if (!bin) return null;
@@ -338,6 +412,113 @@ describe("inspeção do tarball (antes de extrair)", () => {
     expect(await verdict([{ name: "PaxGlobal", type: "g", body: pax("path", "x") }, ...good])).toBe(
       "caminho_inseguro",
     );
+  });
+
+  it("PoC do QA: pax size=0 esconde um symlink no corpo → recusado", async () => {
+    expect(await verdict([...good, ...paxSizeZeroPoc("/etc/hosts")])).toBe("tipo_proibido");
+  });
+
+  it("pax size maior que o do ustar esconde um symlink → recusado", async () => {
+    expect(await verdict([...good, ...paxSizeBiggerPoc("/etc/hosts")])).toBe("tipo_proibido");
+  });
+
+  it("pax size honrado no teto de bytes e em pasta", async () => {
+    const dir = await mkdtemp(join(work, "insp-"));
+    const big = [
+      ...good,
+      { name: "PaxHeader/b", type: "x", body: pax("size", "1024") },
+      { name: "package/b.txt", size: 0 },
+      { raw: Buffer.alloc(1024, 0x61), name: "" },
+    ];
+    await writeFile(join(dir, "t.tgz"), rawTarball(big));
+    expect(
+      await inspectNpmTarball(join(dir, "t.tgz"), { maxUnpackedBytes: 600, maxEntries: 100 }).then(
+        () => "ok",
+        (e: TarRejected) => e.reason,
+      ),
+    ).toBe("grande_demais");
+    await rm(dir, { recursive: true, force: true });
+    expect(
+      await verdict([
+        ...good,
+        { name: "PaxHeader/d", type: "x", body: pax("size", "512") },
+        { name: "package/d/", type: "5" },
+        { raw: Buffer.alloc(512), name: "" },
+      ]),
+    ).toBe("cabecalho_invalido");
+  });
+
+  it("pax estrito: número com lixo, chaves sparse, global com size e L junto com x", async () => {
+    const inocente = { name: "package/inocente", body: "x" };
+    for (const size of ["0x10", "1e3", "-1", " 5", "5 ", "", "99999999999999999999"]) {
+      expect(
+        await verdict([
+          ...good,
+          { name: "PaxHeader", type: "x", body: pax("size", size) },
+          inocente,
+        ]),
+        `size=${JSON.stringify(size)}`,
+      ).toBe("cabecalho_invalido");
+    }
+    // Tamanho do registro com sufixo não numérico (o parseInt antigo aceitava "16abc").
+    const rec = pax("path", "package/ok");
+    const badLen = rec.replace(/^(\d+) /, "$1abc ");
+    expect(await verdict([...good, { name: "PaxHeader", type: "x", body: badLen }, inocente])).toBe(
+      "cabecalho_invalido",
+    );
+    expect(
+      await verdict([
+        ...good,
+        { name: "PaxHeader", type: "x", body: pax("GNU.sparse.map", "0,0") },
+        inocente,
+      ]),
+    ).toBe("tipo_proibido");
+    expect(await verdict([{ name: "PaxGlobal", type: "g", body: pax("size", "0") }, ...good])).toBe(
+      "cabecalho_invalido",
+    );
+    expect(
+      await verdict([
+        ...good,
+        { name: "././@LongLink", type: "L", body: "package/um\0" },
+        { name: "PaxHeader", type: "x", body: pax("path", "package/outro") },
+        inocente,
+      ]),
+    ).toBe("cabecalho_invalido");
+    expect(
+      await verdict([
+        ...good,
+        { name: "PaxHeader", type: "x", body: pax("path", "package/outro") },
+        { name: "././@LongLink", type: "L", body: "package/um\0" },
+        inocente,
+      ]),
+    ).toBe("cabecalho_invalido");
+    expect(
+      await verdict([
+        ...good,
+        { name: "PaxHeader", type: "x", body: pax("path", "package/a") },
+        { name: "PaxHeader", type: "x", body: pax("path", "package/b") },
+        inocente,
+      ]),
+    ).toBe("cabecalho_invalido");
+    expect(
+      await verdict([...good, { name: "././@LongLink", type: "K", body: "x\0" }, inocente]),
+    ).toBe("tipo_proibido");
+    // Cabeçalho auxiliar sem entrada depois (fim do arquivo) também é recusado.
+    expect(
+      await verdict([...good, { name: "PaxHeader", type: "x", body: pax("path", "package/z") }]),
+    ).toBe("cabecalho_invalido");
+    // pax comum (mtime, path seguro) continua passando.
+    expect(
+      await verdict([
+        ...good,
+        {
+          name: "PaxHeader",
+          type: "x",
+          body: pax("mtime", "1700000000.5") + pax("path", "package/longo.txt"),
+        },
+        inocente,
+      ]),
+    ).toBe("ok");
   });
 
   it("checksum errado, lixo depois do fim ou arquivo que não é gzip → recusado", async () => {
@@ -446,7 +627,7 @@ describe("atualização dos CLIs (serviço)", { timeout: 30_000 }, () => {
   });
 
   it("`--version` que trava passa do prazo → versao_nao_responde", async () => {
-    const { dataDir, updater } = await freshUpdater({ versionTimeoutMs: 300 });
+    const { dataDir, updater } = await freshUpdater({ versionTimeoutMs: 2000 });
     await publish("codex", "1.0.0");
     await updater.update("codex");
     const pkg = "@openai/codex";
@@ -567,6 +748,99 @@ describe("atualização dos CLIs (serviço)", { timeout: 30_000 }, () => {
     expect(versionsOnDisk(dataDir, "claude")).toEqual(["2.0.0"]);
     expect(leftovers(dataDir, "claude")).toEqual([]);
     expect(await runManaged(dataDir, "claude")).toBe("claude-cli 2.0.0");
+  });
+
+  it("PoC do QA (pax size=0 e size maior) → instalacao_falhou, nenhum symlink nem nada fora", async () => {
+    const { dataDir, updater } = await freshUpdater();
+    await publish("codex", "1.0.0");
+    await updater.update("codex");
+    const bait = join(work, `isca-pax-${Date.now()}.txt`);
+    await writeFile(bait, "isca intacta");
+    for (const [label, bad] of [
+      ["size-0", paxSizeZeroPoc(bait)],
+      ["size-maior", paxSizeBiggerPoc(bait)],
+    ] as const) {
+      publishRaw("@openai/codex", "1.6.0", rawTarball([...goodEntries("1.6.0"), ...bad]));
+      await expectCode(updater.update("codex"), "instalacao_falhou");
+      expect(link(dataDir, "codex", "current"), label).toBe("1.0.0");
+      expect(versionsOnDisk(dataDir, "codex"), label).toEqual(["1.0.0"]);
+      expect(leftovers(dataDir, "codex"), label).toEqual([]);
+      expect(namedAnywhere(dataDir, "evil_link"), label).toEqual([]);
+      expect(await escapingLinks(dataDir), label).toEqual([]);
+    }
+    expect(await readFile(bait, "utf8")).toBe("isca intacta");
+    expect(await runManaged(dataDir, "codex")).toBe("codex-cli 1.0.0");
+  });
+
+  it("varredura depois da instalação: dependência `file:` vira symlink para fora → instalacao_falhou", async () => {
+    const { dataDir, updater } = await freshUpdater();
+    await publish("codex", "1.0.0");
+    await updater.update("codex");
+    const outside = await mkdtemp(join(work, "fora-dep-"));
+    await writeFile(
+      join(outside, "package.json"),
+      JSON.stringify({ name: "dep-de-fora", version: "1.0.0" }),
+    );
+    await writeFile(join(outside, "segredo.txt"), "fora");
+    const entries = goodEntries("1.7.0").map((e) =>
+      e.name === "package/package.json"
+        ? {
+            ...e,
+            body: JSON.stringify({
+              name: "@openai/codex",
+              version: "1.7.0",
+              bin: { codex: "bin/codex.js" },
+              dependencies: { "dep-de-fora": `file:${outside}` },
+            }),
+          }
+        : e,
+    );
+    publishRaw("@openai/codex", "1.7.0", rawTarball(entries));
+    await expectCode(updater.update("codex"), "instalacao_falhou");
+    expect(link(dataDir, "codex", "current")).toBe("1.0.0");
+    expect(versionsOnDisk(dataDir, "codex")).toEqual(["1.0.0"]);
+    expect(leftovers(dataDir, "codex")).toEqual([]);
+    expect(await escapingLinks(dataDir)).toEqual([]);
+  });
+
+  it("scanInstalledTree recusa link para fora, link quebrado, hardlink, setuid e FIFO", async () => {
+    const make = async () => {
+      const root = await mkdtemp(join(work, "scan-"));
+      await mkdir(join(root, "node_modules", "a", "bin"), { recursive: true });
+      await writeFile(join(root, "node_modules", "a", "index.js"), "x");
+      await writeFile(join(root, "node_modules", "a", "bin", "a.js"), "x");
+      // link interno (como os do node_modules/.bin): permitido
+      await mkdir(join(root, "node_modules", ".bin"));
+      await symlink("../a/bin/a.js", join(root, "node_modules", ".bin", "a"));
+      return root;
+    };
+    const verdictOf = (root: string) =>
+      scanInstalledTree(root).then(
+        () => "ok",
+        (e: unknown) => (e instanceof CliUpdateError ? e.code : String(e)),
+      );
+    expect(await verdictOf(await make())).toBe("ok");
+
+    const bait = join(work, `isca-scan-${Date.now()}`);
+    await writeFile(bait, "x");
+    const cases: [string, (root: string) => Promise<void>][] = [
+      ["link-fora", (r) => symlink(bait, join(r, "node_modules", "a", "fora"))],
+      ["link-pasta-fora", (r) => symlink(work, join(r, "node_modules", "b"))],
+      ["link-quebrado", (r) => symlink(join(r, "nao-existe"), join(r, "node_modules", "q"))],
+      [
+        "hardlink",
+        (r) =>
+          link_(join(r, "node_modules", "a", "index.js"), join(r, "node_modules", "a", "h.js")),
+      ],
+      ["setuid", (r) => chmod(join(r, "node_modules", "a", "index.js"), 0o4755)],
+      ["setgid-pasta", (r) => chmod(join(r, "node_modules", "a"), 0o2755)],
+      ["fifo", async (r) => void (await run("mkfifo", [join(r, "node_modules", "a", "f")]))],
+    ];
+    for (const [label, mutate] of cases) {
+      const root = await make();
+      await mutate(root);
+      expect(await verdictOf(root), label).toBe("instalacao_falhou");
+    }
   });
 
   it("troca atômica: quem resolve o executável durante a troca sempre acha uma versão inteira", async () => {
