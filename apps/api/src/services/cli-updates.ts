@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -25,6 +26,7 @@ import {
   managedCliDir,
 } from "@botbot/agent";
 import { z } from "zod";
+import { inspectNpmTarball } from "./tar-inspect.ts";
 
 /** Versão estrita (semver 2.0): vira nome de pasta e vai ao `--version` só para comparar. */
 export const SEMVER =
@@ -303,25 +305,41 @@ export function createCliUpdater(opts: CliUpdaterOptions): CliUpdater {
     return hash.digest("base64");
   }
 
-  /** Caminho do executável dentro do pacote instalado (nativo da plataforma, senão o `bin`). */
-  async function findExecutable(cli: ManagedCli, pkgDir: string): Promise<string | null> {
+  /**
+   * Executável seguro antes de qualquer `chmod` ou execução: não é symlink, o caminho real fica
+   * dentro do pacote (pega também pasta-pai que é link, como um `file:` do npm apontando para fora)
+   * e é um arquivo comum com um só nome (hardlink para fora não passa). Devolve o caminho real.
+   */
+  async function safeExecutable(p: string, root: string): Promise<string> {
+    const own = await lstat(p).catch(() => null);
+    if (!own || own.isSymbolicLink()) throw new CliUpdateError("instalacao_falhou");
+    const real = await realpath(p).catch(() => null);
+    if (!real?.startsWith(root + sep)) throw new CliUpdateError("instalacao_falhou");
+    const st = await lstat(real).catch(() => null);
+    if (!st?.isFile() || st.nlink !== 1) throw new CliUpdateError("instalacao_falhou");
+    return real;
+  }
+
+  /**
+   * Caminho real do executável dentro do pacote instalado: o nativo da plataforma, senão o `bin`.
+   * Candidato que existe mas não é seguro recusa a instalação (não cai para o próximo).
+   */
+  async function findExecutable(cli: ManagedCli, pkgDir: string): Promise<string> {
+    const root = await realpath(pkgDir);
     for (const rel of NATIVE[cli](process.platform, process.arch)) {
       const p = join(pkgDir, "node_modules", rel);
-      if (existsSync(p)) return p;
+      // `lstat` em vez de `existsSync`: um link quebrado também conta como presente (e é recusado).
+      if (await lstat(p).catch(() => null)) return safeExecutable(p, root);
     }
+    let bin: unknown;
     try {
       const pkg = JSON.parse(await readFile(join(pkgDir, "package.json"), "utf8"));
-      const bin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.[MANAGED_CLIS[cli].bin];
-      if (typeof bin !== "string") return null;
-      const p = resolve(pkgDir, bin);
-      // O `bin` precisa ficar dentro do pacote (nem `..` nem link para fora).
-      const real = await realpath(p).catch(() => null);
-      const root = await realpath(pkgDir);
-      if (!real?.startsWith(root + sep)) return null;
-      return p;
+      bin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.[MANAGED_CLIS[cli].bin];
     } catch {
-      return null;
+      throw new CliUpdateError("instalacao_falhou");
     }
+    if (typeof bin !== "string") throw new CliUpdateError("instalacao_falhou");
+    return safeExecutable(resolve(pkgDir, bin), root);
   }
 
   /** Link atômico: cria `.link-…` e renomeia por cima de `current`/`previous`. */
@@ -412,10 +430,16 @@ export function createCliUpdater(opts: CliUpdaterOptions): CliUpdater {
         const env = await minimalEnv(work);
         const extracted = join(work, "x");
         await mkdir(extracted);
-        const untar = await run("tar", ["-xzf", tgz, "-C", extracted, "--no-same-owner"], {
-          env,
-          timeoutMs: installTimeoutMs,
+        // Confere cada entrada antes de extrair: `..`, caminho absoluto, link etc. recusam tudo.
+        await inspectNpmTarball(tgz).catch(() => {
+          throw new CliUpdateError("instalacao_falhou");
         });
+        // Segunda barreira, caso a inspeção deixe passar algo: flags defensivas do próprio tar.
+        const untar = await run(
+          "tar",
+          ["-xzf", tgz, "-C", extracted, "--no-same-owner", "--no-same-permissions"],
+          { env, timeoutMs: installTimeoutMs },
+        );
         const pkgDir = join(extracted, "package");
         if (!untar.ok || !existsSync(join(pkgDir, "package.json"))) {
           throw new CliUpdateError("instalacao_falhou");
@@ -441,10 +465,10 @@ export function createCliUpdater(opts: CliUpdaterOptions): CliUpdater {
         const staged = join(work, "v");
         await mkdir(staged);
         await rename(pkgDir, join(staged, "pkg"));
+        // Caminho real já conferido (dentro do pacote, sem link): só ele recebe chmod e executa.
         const exe = await findExecutable(cli, join(staged, "pkg"));
-        if (!exe) throw new CliUpdateError("instalacao_falhou");
         await chmod(exe, 0o755);
-        const rel = relative(staged, exe);
+        const rel = relative(await realpath(staged), exe);
         if (isAbsolute(rel) || rel.startsWith("..")) throw new CliUpdateError("instalacao_falhou");
         await symlink(rel, join(staged, MANAGED_CLIS[cli].bin));
         // Uma pasta com o mesmo nome (ex.: a `previous`, numa volta de versão no registro) sai

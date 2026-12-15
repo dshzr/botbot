@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { bundledCliVersion, managedBin } from "@botbot/agent";
 import { eq, memberships } from "@botbot/db";
 import type { InjectOptions } from "fastify";
@@ -17,6 +18,7 @@ import {
   createCliUpdater,
   versionMatches,
 } from "../src/services/cli-updates.ts";
+import { inspectNpmTarball, safeEntryPath, TarRejected } from "../src/services/tar-inspect.ts";
 import { useOwner, useTestServer } from "./helpers.ts";
 
 const run = promisify(execFile);
@@ -89,6 +91,85 @@ async function publish(
     integrity: opts.integrity ?? sri(tgz),
     ...(opts.tarballUrl ? { tarballUrl: opts.tarballUrl } : {}),
   });
+}
+
+/** Entrada de tarball montada à mão (o `tar` do sistema não grava `..`, `/` inicial etc.). */
+type RawEntry = {
+  name: string;
+  type?: string;
+  body?: string;
+  linkname?: string;
+  mode?: number;
+  /** Corrompe o checksum do cabeçalho. */
+  badChecksum?: boolean;
+};
+
+/** Tarball ustar + gzip com as entradas exatamente como pedidas. */
+function rawTarball(entries: RawEntry[]): Buffer {
+  const blocks: Buffer[] = [];
+  const field = (h: Buffer, off: number, len: number, value: string) => {
+    h.write(value.slice(0, len), off, len, "utf8");
+  };
+  const octal = (n: number, len: number) => `${n.toString(8).padStart(len - 1, "0")}\0`;
+  for (const e of entries) {
+    const body = Buffer.from(e.body ?? "");
+    const type = e.type ?? "0";
+    const hasBody = type === "0" || type === "x" || type === "g" || type === "L";
+    const h = Buffer.alloc(512);
+    field(h, 0, 100, e.name);
+    field(h, 100, 8, octal(e.mode ?? (type === "5" ? 0o755 : 0o644), 8));
+    field(h, 108, 8, octal(0, 8));
+    field(h, 116, 8, octal(0, 8));
+    field(h, 124, 12, octal(hasBody ? body.length : 0, 12));
+    field(h, 136, 12, octal(0, 12));
+    field(h, 148, 8, "        ");
+    field(h, 156, 1, type);
+    field(h, 157, 100, e.linkname ?? "");
+    field(h, 257, 6, "ustar\0");
+    field(h, 263, 2, "00");
+    let sum = 0;
+    for (const b of h) sum += b;
+    field(h, 148, 8, `${(sum + (e.badChecksum ? 1 : 0)).toString(8).padStart(6, "0")}\0 `);
+    blocks.push(h);
+    if (hasBody && body.length > 0) {
+      blocks.push(body, Buffer.alloc((512 - (body.length % 512)) % 512));
+    }
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+/** Registro pax `"<tam> <chave>=<valor>\n"` (o tamanho conta a si mesmo). */
+function pax(key: string, value: string): string {
+  const rest = ` ${key}=${value}\n`;
+  let len = rest.length + 1;
+  while (`${len}${rest}`.length !== len) len++;
+  return `${len}${rest}`;
+}
+
+/** Entradas de um pacote codex válido (`--version` responde certo), para somar a entrada ruim. */
+function goodEntries(version: string): RawEntry[] {
+  return [
+    { name: "package/", type: "5" },
+    {
+      name: "package/package.json",
+      body: JSON.stringify({
+        name: "@openai/codex",
+        version,
+        bin: { codex: "bin/codex.js" },
+      }),
+    },
+    { name: "package/bin/", type: "5" },
+    {
+      name: "package/bin/codex.js",
+      mode: 0o755,
+      body: `#!/usr/bin/env node\nconsole.log("codex-cli ${version}");\n`,
+    },
+  ];
+}
+
+function publishRaw(pkg: string, version: string, tgz: Buffer) {
+  published.set(pkg, { version, tgz, integrity: sri(tgz) });
 }
 
 beforeAll(async () => {
@@ -185,6 +266,125 @@ async function expectCode(p: Promise<unknown>, code: string) {
   expect((err as CliUpdateError).code).toBe(code);
 }
 
+describe("inspeção do tarball (antes de extrair)", () => {
+  async function verdict(entries: RawEntry[], trailing?: Buffer) {
+    const dir = await mkdtemp(join(work, "insp-"));
+    const file = join(dir, "t.tgz");
+    let tgz = rawTarball(entries);
+    if (trailing) tgz = gzipSync(Buffer.concat([gunzipSync(tgz), trailing]));
+    await writeFile(file, tgz);
+    const out = await inspectNpmTarball(file).then(
+      () => "ok",
+      (e: unknown) => (e instanceof TarRejected ? e.reason : "outro"),
+    );
+    await rm(dir, { recursive: true, force: true });
+    return out;
+  }
+  const good = goodEntries("1.0.0");
+
+  it("pacote comum passa; caminho e tipo ruins são recusados", async () => {
+    expect(await verdict(good)).toBe("ok");
+    expect(await verdict([...good, { name: "package/a/../../../x", body: "x" }])).toBe(
+      "caminho_inseguro",
+    );
+    expect(await verdict([...good, { name: "/etc/x", body: "x" }])).toBe("caminho_inseguro");
+    expect(await verdict([...good, { name: "package\\..\\x", body: "x" }])).toBe(
+      "caminho_inseguro",
+    );
+    expect(await verdict([...good, { name: "C:/x", body: "x" }])).toBe("caminho_inseguro");
+    expect(await verdict([...good, { name: "package/l", type: "2", linkname: "bin" }])).toBe(
+      "tipo_proibido",
+    );
+    expect(await verdict([...good, { name: "package/h", type: "1", linkname: "x" }])).toBe(
+      "tipo_proibido",
+    );
+    expect(await verdict([...good, { name: "package/fifo", type: "6" }])).toBe("tipo_proibido");
+    expect(await verdict([...good, { name: "package/dev", type: "3" }])).toBe("tipo_proibido");
+    expect(await verdict([...good, { name: "package/s", body: "x", mode: 0o4755 }])).toBe(
+      "permissao_proibida",
+    );
+  });
+
+  it("nome vindo do pax ou do nome longo do GNU também é conferido", async () => {
+    const longOk = `package/${"d".repeat(150)}/arquivo.txt`;
+    expect(
+      await verdict([
+        ...good,
+        { name: "././@LongLink", type: "L", body: `${longOk}\0` },
+        { name: "trocado", body: "x" },
+      ]),
+    ).toBe("ok");
+    expect(
+      await verdict([
+        ...good,
+        { name: "././@LongLink", type: "L", body: "../../fora\0" },
+        { name: "package/inocente", body: "x" },
+      ]),
+    ).toBe("caminho_inseguro");
+    expect(
+      await verdict([
+        ...good,
+        { name: "PaxHeader", type: "x", body: pax("path", "../../fora") },
+        { name: "package/inocente", body: "x" },
+      ]),
+    ).toBe("caminho_inseguro");
+    expect(
+      await verdict([
+        ...good,
+        { name: "PaxHeader", type: "x", body: pax("linkpath", "/etc/hosts") },
+        { name: "package/inocente", body: "x" },
+      ]),
+    ).toBe("tipo_proibido");
+    expect(await verdict([{ name: "PaxGlobal", type: "g", body: pax("path", "x") }, ...good])).toBe(
+      "caminho_inseguro",
+    );
+  });
+
+  it("checksum errado, lixo depois do fim ou arquivo que não é gzip → recusado", async () => {
+    expect(await verdict([...good, { name: "package/x", body: "x", badChecksum: true }])).toBe(
+      "cabecalho_invalido",
+    );
+    expect(await verdict(good, Buffer.from("escondido"))).toBe("lixo_no_fim");
+    const dir = await mkdtemp(join(work, "insp-"));
+    await writeFile(join(dir, "t.tgz"), "não sou gzip");
+    expect(
+      await inspectNpmTarball(join(dir, "t.tgz")).then(
+        () => "ok",
+        (e: TarRejected) => e.reason,
+      ),
+    ).toBe("ilegivel");
+    expect(
+      await inspectNpmTarball(join(dir, "nao-existe.tgz")).then(
+        () => "ok",
+        (e: TarRejected) => e.reason,
+      ),
+    ).toBe("ilegivel");
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("limites de tamanho descompactado e de entradas", async () => {
+    const dir = await mkdtemp(join(work, "insp-"));
+    await writeFile(join(dir, "t.tgz"), rawTarball(good));
+    const reason = (limits: { maxUnpackedBytes: number; maxEntries: number }) =>
+      inspectNpmTarball(join(dir, "t.tgz"), limits).then(
+        () => "ok",
+        (e: TarRejected) => e.reason,
+      );
+    expect(await reason({ maxUnpackedBytes: 10, maxEntries: 100 })).toBe("grande_demais");
+    expect(await reason({ maxUnpackedBytes: 1e6, maxEntries: 2 })).toBe("grande_demais");
+    expect(await reason({ maxUnpackedBytes: 1e6, maxEntries: 100 })).toBe("ok");
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("safeEntryPath", () => {
+    for (const ok of ["package/a", "package/a..b", "package/.x", "a"])
+      expect(safeEntryPath(ok), ok).toBe(true);
+    for (const bad of ["", "/a", "../a", "a/../b", "a/..", "a\\b", "C:a", "a\0b"]) {
+      expect(safeEntryPath(bad), bad).toBe(false);
+    }
+  });
+});
+
 // Cada atualização roda um `npm install` de verdade (sem dependências, registro falso): ~1 s.
 describe("atualização dos CLIs (serviço)", { timeout: 30_000 }, () => {
   it("instala a versão nova, troca `current` e o executável responde", async () => {
@@ -270,6 +470,103 @@ describe("atualização dos CLIs (serviço)", { timeout: 30_000 }, () => {
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(link(dataDir, "codex", "current")).toBe("1.0.0");
     expect(versionsOnDisk(dataDir, "codex")).toEqual(["1.0.0"]);
+  });
+
+  it("tarball com `..`, caminho absoluto, symlink ou hardlink → instalacao_falhou, nada fora da pasta", async () => {
+    const { dataDir, updater } = await freshUpdater();
+    await publish("codex", "1.0.0");
+    await updater.update("codex");
+    const bait = join(work, `isca-${Date.now()}.txt`);
+    await writeFile(bait, "isca intacta");
+    await chmod(bait, 0o644);
+    // x/package/../../../../../../ = a pasta `work` (dataDir/bin/codex/.tmp-*/x/package).
+    const up = "../".repeat(6);
+    const cases: [string, RawEntry[]][] = [
+      ["dotdot", [{ name: `package/${up}escapou-dotdot.txt`, body: "fora" }]],
+      ["dotdot-meio", [{ name: "package/bin/../../../escapou-meio.txt", body: "fora" }]],
+      ["absoluto", [{ name: join(work, "escapou-absoluto.txt"), body: "fora" }]],
+      ["symlink-abs", [{ name: "package/link_abs", type: "2", linkname: bait }]],
+      ["symlink-rel", [{ name: "package/link_rel", type: "2", linkname: `${up}escapou-link` }]],
+      // O executável do pacote é um link para a isca: chmod 755 nela, se passasse.
+      ["symlink-bin", [{ name: "package/bin/codex-link", type: "2", linkname: bait }]],
+      ["hardlink", [{ name: "package/hard", type: "1", linkname: bait }]],
+      [
+        "hardlink-interno",
+        [{ name: "package/hard2", type: "1", linkname: "package/package.json" }],
+      ],
+    ];
+    for (const [label, bad] of cases) {
+      publishRaw("@openai/codex", "1.5.0", rawTarball([...goodEntries("1.5.0"), ...bad]));
+      const err = await updater.update("codex").then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect((err as CliUpdateError)?.code, label).toBe("instalacao_falhou");
+      expect(link(dataDir, "codex", "current"), label).toBe("1.0.0");
+      expect(versionsOnDisk(dataDir, "codex"), label).toEqual(["1.0.0"]);
+      expect(leftovers(dataDir, "codex"), label).toEqual([]);
+    }
+    expect(await readFile(bait, "utf8")).toBe("isca intacta");
+    expect(statSync(bait).mode & 0o777).toBe(0o644);
+    for (const f of [
+      "escapou-dotdot.txt",
+      "escapou-meio.txt",
+      "escapou-absoluto.txt",
+      "escapou-link",
+    ]) {
+      expect(existsSync(join(work, f)), f).toBe(false);
+    }
+    expect(readdirSync(dataDir)).toEqual(["bin"]);
+    expect(await runManaged(dataDir, "codex")).toBe("codex-cli 1.0.0");
+
+    // O mesmo pacote sem a entrada ruim instala normalmente (o problema era só ela).
+    publishRaw("@openai/codex", "1.5.0", rawTarball(goodEntries("1.5.0")));
+    expect(await updater.update("codex")).toEqual({ installed: "1.5.0", changed: true });
+  });
+
+  it("executável nativo que aponta para fora do pacote → recusado, sem chmod nem execução", async () => {
+    const { dataDir, updater } = await freshUpdater();
+    await publish("claude", "2.0.0");
+    await updater.update("claude");
+    // `file:` faz o npm criar node_modules/<pacote nativo> como symlink para uma pasta de fora.
+    const native = `@anthropic-ai/claude-code-${process.platform}-${process.arch}`;
+    const outside = await mkdtemp(join(work, "fora-nativo-"));
+    await writeFile(
+      join(outside, "package.json"),
+      JSON.stringify({ name: native, version: "2.1.0" }),
+    );
+    const ran = join(work, `executou-${Date.now()}`);
+    await writeFile(
+      join(outside, "claude"),
+      `#!/bin/sh\ntouch "${ran}"\necho "claude-cli 2.1.0"\n`,
+    );
+    await chmod(join(outside, "claude"), 0o644);
+    const entries: RawEntry[] = [
+      { name: "package/", type: "5" },
+      {
+        name: "package/package.json",
+        body: JSON.stringify({
+          name: "@anthropic-ai/claude-code",
+          version: "2.1.0",
+          bin: { claude: "bin/claude.js" },
+          optionalDependencies: { [native]: `file:${outside}` },
+        }),
+      },
+      { name: "package/bin/", type: "5" },
+      {
+        name: "package/bin/claude.js",
+        mode: 0o755,
+        body: '#!/usr/bin/env node\nconsole.log("claude-cli 2.1.0");\n',
+      },
+    ];
+    publishRaw("@anthropic-ai/claude-code", "2.1.0", rawTarball(entries));
+    await expectCode(updater.update("claude"), "instalacao_falhou");
+    expect(statSync(join(outside, "claude")).mode & 0o777).toBe(0o644);
+    expect(existsSync(ran)).toBe(false);
+    expect(link(dataDir, "claude", "current")).toBe("2.0.0");
+    expect(versionsOnDisk(dataDir, "claude")).toEqual(["2.0.0"]);
+    expect(leftovers(dataDir, "claude")).toEqual([]);
+    expect(await runManaged(dataDir, "claude")).toBe("claude-cli 2.0.0");
   });
 
   it("troca atômica: quem resolve o executável durante a troca sempre acha uma versão inteira", async () => {
