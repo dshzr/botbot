@@ -88,6 +88,7 @@ export function ToggleRow({
   icon,
   checked,
   onCheckedChange,
+  disabled,
 }: {
   id: string;
   title: string;
@@ -95,6 +96,7 @@ export function ToggleRow({
   icon?: ReactNode;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-center gap-4 px-5 py-3.5">
@@ -117,6 +119,7 @@ export function ToggleRow({
         id={id}
         checked={checked}
         onCheckedChange={onCheckedChange}
+        disabled={disabled}
         aria-describedby={description ? `${id}-desc` : undefined}
       />
     </div>

@@ -54,6 +54,14 @@ describe("draft do editor", () => {
     expect(payload.config.model.model).toBeNull();
   });
 
+  it("o rascunho não leva inboxes.inboxIds: a caixa aponta para o atendente (R-X)", () => {
+    const saved = draftFromDetail(detail());
+    const draft = structuredClone(saved);
+    draft.config.inboxes.inboxIds = ["0193b0c4-0000-7000-8000-0000000000a1"];
+    expect("inboxes" in toPayload(draft).config).toBe(false);
+    expect(isDirty(draft, saved)).toBe(false);
+  });
+
   it("valida no cliente com mensagens em português por campo", () => {
     const draft = draftFromDetail(detail());
     draft.name = " ";

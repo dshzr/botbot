@@ -14,12 +14,15 @@ export type Draft = {
   config: AttendantConfig;
 };
 
-/** Corpo do PUT /api/attendants/:id. */
+/**
+ * Corpo do PUT /api/attendants/:id. Sem `inboxes`: quem diz qual atendente responde é a caixa
+ * (`inboxes.attendant_id`, R-X); a seção "Caixas de entrada" salva direto pela API das caixas.
+ */
 export type Payload = {
   name: string;
   avatarUrl: string | null;
   status: AttendantStatus;
-  config: AttendantConfig;
+  config: Omit<AttendantConfig, "inboxes">;
 };
 
 /** Erros por campo: `name`, `avatarUrl` ou caminho da config (`model.maxOutputTokens`). */
@@ -70,14 +73,13 @@ const idOrNull = (s: string | null) => (s && s.trim() !== "" ? s.trim() : null);
 
 /** Rascunho → corpo do PUT: listas sem itens vazios, textos opcionais vazios viram `null`. */
 export function toPayload(draft: Draft): Payload {
-  const c = structuredClone(draft.config);
+  const { inboxes: _inboxes, ...c } = structuredClone(draft.config);
   c.prompt.welcomeMessage = textOrNull(c.prompt.welcomeMessage);
   c.safety.farewellMessage = textOrNull(c.safety.farewellMessage);
   c.safety.forbiddenTopics = cleanList(c.safety.forbiddenTopics);
   c.safety.handoff.keywords = cleanList(c.safety.handoff.keywords);
   c.tools.connectorToolIds = cleanList(c.tools.connectorToolIds);
   c.knowledge.faqIds = cleanList(c.knowledge.faqIds);
-  c.inboxes.inboxIds = cleanList(c.inboxes.inboxIds);
   c.model.providerId = idOrNull(c.model.providerId);
   c.model.model = idOrNull(c.model.model);
   if (c.model.fallback) {
@@ -126,7 +128,6 @@ const LIST_PATHS = [
   "safety.handoff.keywords",
   "tools.connectorToolIds",
   "knowledge.faqIds",
-  "inboxes.inboxIds",
 ];
 
 /** Caminho de um item de lista (`safety.forbiddenTopics.2`) → caminho da lista. */

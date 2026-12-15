@@ -256,7 +256,9 @@ export function AttendantEditor({
           {section === "prompt" ? <PromptSection {...props} /> : null}
           {section === "ferramentas" ? <ToolsSection {...props} /> : null}
           {section === "conhecimento" ? <KnowledgeSection {...props} /> : null}
-          {section === "caixas" ? <InboxesSection /> : null}
+          {section === "caixas" ? (
+            <InboxesSection attendantId={initial.id} attendantName={saved.name} />
+          ) : null}
           {section === "modelo" ? <ModelSection {...props} providers={providers} /> : null}
           {section === "multimodal" ? <MultimodalSection {...props} /> : null}
           {section === "seguranca" ? <SafetySection {...props} /> : null}
