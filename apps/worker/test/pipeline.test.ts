@@ -1,10 +1,22 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentAttemptRequest, AgentProvider } from "@botbot/agent";
+import {
+  type AgentAttemptRequest,
+  type AgentProvider,
+  createGuardedFetch,
+  type LookupAll,
+} from "@botbot/agent";
 import { type Channel, createChannelRegistry, ingestInbound } from "@botbot/channels";
-import { type AttendantConfig, AttendantConfigSchema, loadMasterKeys } from "@botbot/core";
+import {
+  type AttendantConfig,
+  AttendantConfigSchema,
+  encryptSecret,
+  loadMasterKeys,
+} from "@botbot/core";
 import {
   agentRuns,
   DEFAULT_HANDOFF_MESSAGE,
@@ -54,6 +66,16 @@ let dir: string;
 let pipeline: { close(): Promise<void> };
 let events: { close(): Promise<void> };
 let deps: PipelineDeps;
+
+/** API de teste das ferramentas de conector (`/falha` responde 503). */
+const TOOL_SECRET = "tok-worker-segredo-4471";
+let toolServer: Server;
+let toolPort = 0;
+const toolHits: { method: string; url: string; auth: string | undefined }[] = [];
+const toolLookup: LookupAll = async (host) => {
+  if (host.endsWith(".exemplo.test")) return [{ address: "127.0.0.1" }];
+  throw new Error("ENOTFOUND");
+};
 
 const received: BotbotEvent[] = [];
 /** Entregas do canal falso (`#falha-entrega` lança). */
@@ -118,6 +140,18 @@ const fakeChannel: Channel = {
 };
 
 beforeAll(async () => {
+  toolServer = createServer((req, res) => {
+    toolHits.push({
+      method: req.method ?? "",
+      url: req.url ?? "",
+      auth: req.headers.authorization,
+    });
+    const failing = req.url?.startsWith("/falha");
+    res.writeHead(failing ? 503 : 201, { "content-type": "application/json" });
+    res.end(JSON.stringify(failing ? { erro: "fora" } : { criado: true, n: toolHits.length }));
+  });
+  await new Promise<void>((r) => toolServer.listen(0, "127.0.0.1", r));
+  toolPort = (toolServer.address() as AddressInfo).port;
   const url = valkeyUrl();
   valkey = createValkey(url);
   queues = createPipelineQueues(url, prefix);
@@ -151,6 +185,11 @@ beforeAll(async () => {
       beforeCommit: async (id) => beforeCommit?.(id),
       beforeOutboundGate: async (id) => beforeOutboundGate?.(id),
     },
+    connectorFetch: createGuardedFetch({
+      allowPrivate: false,
+      lookup: toolLookup,
+      testOnlyAllowAddresses: ["127.0.0.1"],
+    }),
   };
   pipeline = await startPipelineWorkers(deps, url, { prefix });
   events = await subscribeEvents(valkey, (e) => void received.push(e), channel);
@@ -175,6 +214,10 @@ afterAll(async () => {
     await valkey.quit();
   }
   if (dir) await rm(dir, { recursive: true, force: true });
+  if (toolServer) {
+    toolServer.closeAllConnections();
+    await new Promise((r) => toolServer.close(r));
+  }
 });
 
 beforeEach(() => {
@@ -184,6 +227,7 @@ beforeEach(() => {
   onCall = null;
   beforeCommit = null;
   beforeOutboundGate = null;
+  toolHits.length = 0;
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -224,6 +268,8 @@ async function setup(
     config?: (c: AttendantConfig) => void;
     inbox?: Partial<NewInbox>;
     noAttendant?: boolean;
+    /** Cria o conector "Loja" neste workspace e liga as ferramentas ao atendente. */
+    connectors?: boolean;
   } = {},
 ) {
   const db = t.db();
@@ -231,6 +277,7 @@ async function setup(
   const s = scoped(db, ws.id);
   const provider = await s.providers.insert({ kind: "fake", name: "Falso" });
   const config = AttendantConfigSchema.parse({ model: { providerId: provider.id, model: "eco" } });
+  if (opts.connectors) config.tools.connectorToolIds = await lojaConnector(s);
   opts.config?.(config);
   const attendant = await s.attendants.insert({ name: "Bia" });
   const version = await s.attendantVersions.insert({
@@ -735,5 +782,118 @@ describe("pipeline de mensagens", () => {
     await waitFor(() => deliveries.length >= 1, "passagem");
     await sleep(GROUPING_MS * 2);
     expect(deliveries.map((d) => d.text)).toEqual([DEFAULT_HANDOFF_MESSAGE]);
+  });
+});
+
+/** Conector HTTP "Loja" com `criar` (POST com segredo) e `quebrada` (503). */
+async function lojaConnector(s: ReturnType<typeof scoped>) {
+  const c = await s.connectors.insert({
+    kind: "http",
+    name: "Loja",
+    allowedHosts: ["api.exemplo.test"],
+    secrets: {
+      token: { encrypted: encryptSecret(TOOL_SECRET, deps.keys), preview: "••••4471" },
+    },
+  });
+  const schema = { type: "object", properties: { pedido: { type: "string" } } };
+  const tools = await s.connectorTools.replaceForConnector(c.id, [
+    {
+      name: "criar",
+      inputSchema: schema,
+      method: "POST",
+      urlTemplate: `http://api.exemplo.test:${toolPort}/pedidos`,
+      headers: [{ name: "Authorization", value: null, secretRef: "token" }],
+      bodyTemplate: { pedido: "{{pedido}}" },
+    },
+    {
+      name: "quebrada",
+      inputSchema: schema,
+      method: "GET",
+      urlTemplate: `http://api.exemplo.test:${toolPort}/falha/{{pedido}}`,
+    },
+  ]);
+  return (tools ?? []).map((x) => x.id);
+}
+
+describe("ferramentas de conector no turno do worker", () => {
+  it("POST do conector: chama a API com o segredo; passo gravado sem ele", async () => {
+    const { send, runs } = await setup({ connectors: true });
+    const r = await send('#ferramenta:loja__criar {"pedido":"7"}');
+    await waitFor(() => deliveries.length === 1, "resposta");
+    expect(toolHits).toEqual([{ method: "POST", url: "/pedidos", auth: TOOL_SECRET }]);
+    const [run] = await waitFor(async () => {
+      const rows = await runs(r.conversationId);
+      return rows.length > 0 ? rows : null;
+    }, "execução");
+    expect(run?.steps?.[0]).toMatchObject({ name: "loja__criar", error: null });
+    expect(run?.steps?.[0]?.input).toContain("7");
+    expect(JSON.stringify(run)).not.toContain(TOOL_SECRET);
+    expect(JSON.stringify(calls.map((c) => c.transcript))).not.toContain(TOOL_SECRET);
+  });
+
+  it("ferramenta de conector de outro workspace não é oferecida", async () => {
+    const db = t.db();
+    const foreign = await lojaConnector(scoped(db, (await makeWorkspace(db)).id));
+    const { send, runs } = await setup({
+      config: (c) => {
+        c.tools.connectorToolIds = foreign;
+      },
+    });
+    const r = await send('#ferramenta:loja__criar {"pedido":"1"}');
+    await waitFor(() => deliveries.length === 1, "resposta");
+    expect(toolHits).toHaveLength(0);
+    const [run] = await waitFor(async () => {
+      const rows = await runs(r.conversationId);
+      return rows.length > 0 ? rows : null;
+    }, "execução");
+    expect(run?.steps).toEqual([]);
+  });
+
+  it("onToolFailure: ferramenta de conector que falha passa para humano", async () => {
+    const { send, s, runs } = await setup({
+      connectors: true,
+      config: (c) => {
+        c.safety.handoff.onToolFailure = true;
+      },
+    });
+    const r = await send('#ferramenta:loja__quebrada {"pedido":"9"}');
+    await waitFor(
+      async () => (await s.conversations.get(r.conversationId))?.state === "humano",
+      "passagem",
+    );
+    const conv = await s.conversations.get(r.conversationId);
+    expect(conv?.handoffReason).toBe("falha_de_ferramenta");
+    expect(toolHits).toEqual([{ method: "GET", url: "/falha/9", auth: undefined }]);
+    const [run] = await runs(r.conversationId);
+    expect(run?.steps?.[0]?.error).toContain("falha_http");
+    // Resposta e aviso de passagem entregues (nada sobra para o próximo teste).
+    await waitFor(() => deliveries.length === 2, "resposta e passagem");
+    expect(deliveries[1]?.text).toBe(DEFAULT_HANDOFF_MESSAGE);
+  });
+
+  it("nova tentativa do turno (job falhou depois do POST) não repete o POST", async () => {
+    const { send, runs, outbound } = await setup({ connectors: true });
+    let failOnce = true;
+    beforeCommit = async () => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("worker caiu antes de gravar");
+      }
+    };
+    const r = await send('#ferramenta:loja__criar {"pedido":"5"}');
+    await waitFor(() => calls.length === 1 && !failOnce, "primeira tentativa");
+    await sleep(GROUPING_MS * 2);
+    const mine = () => deliveries.filter((d) => d.conversationId === r.conversationId);
+    expect(mine()).toHaveLength(0);
+    expect(toolHits).toHaveLength(1);
+    // Nova mensagem no mesmo bloco: o turno roda de novo, com a mesma primeira mensagem.
+    await send("e aí?");
+    await waitFor(() => mine().length === 1, "resposta da nova tentativa");
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(toolHits).toHaveLength(1);
+    const all = await runs(r.conversationId);
+    const last = all.find((x) => x.status === "ok" && (x.steps?.length ?? 0) > 0);
+    expect(last?.steps?.[0]).toMatchObject({ name: "loja__criar", reused: true, error: null });
+    expect(await outbound(r.conversationId)).toHaveLength(1);
   });
 });

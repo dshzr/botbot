@@ -78,6 +78,7 @@ export function useTestServer(
       | "realtime"
       | "publicChat"
       | "pipeline"
+      | "connectorFetch"
     >
   > = {},
 ) {

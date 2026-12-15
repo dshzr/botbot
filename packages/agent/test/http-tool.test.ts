@@ -180,7 +180,7 @@ describe("buildHttpTool", () => {
   it("host fora de allowedHosts → dominio_nao_permitido, sem requisição", async () => {
     const tool = buildHttpTool(
       def({
-        urlTemplate: "http://{{host}}:" + port + "/pedidos/1",
+        urlTemplate: `http://{{host}}:${port}/pedidos/1`,
         inputSchema: { type: "object" },
       }),
       {},

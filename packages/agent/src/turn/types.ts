@@ -15,6 +15,11 @@ export type BotTool = {
   description: string;
   inputSchema: z.ZodTypeAny;
   execute(input: unknown): Promise<unknown>;
+  /**
+   * Tem efeito colateral (HTTP que não é `GET`, MCP): o resultado de sucesso fica no cache do
+   * turno e uma nova tentativa com os mesmos argumentos reusa em vez de chamar de novo.
+   */
+  reuseOnRetry?: boolean;
 };
 
 export type TurnInput = {
@@ -40,6 +45,8 @@ export type TurnStep = {
   output: unknown;
   error: string | null;
   ms: number;
+  /** Resultado reaproveitado de uma tentativa anterior do mesmo turno (a ferramenta não rodou). */
+  reused?: boolean;
 };
 
 export type TurnResult = {

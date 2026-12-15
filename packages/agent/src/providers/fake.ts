@@ -19,7 +19,8 @@ const usage: GenerateResult["usage"] = {
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 };
 
-type Decision = { kind: "text"; text: string } | { kind: "tool"; toolName: string; id: string };
+type Decision =
+  { kind: "text"; text: string } | { kind: "tool"; toolName: string; id: string; input: string };
 
 function lastUserText(prompt: CallOptions["prompt"]): string {
   for (let i = prompt.length - 1; i >= 0; i--) {
@@ -36,16 +37,23 @@ function lastUserText(prompt: CallOptions["prompt"]): string {
 /**
  * Regras do modelo falso (determinístico):
  * - `#falha` na última mensagem do usuário → lança erro;
- * - `#ferramenta:<nome>` e a última mensagem do prompt é do usuário → chama `<nome>` com `{}`;
+ * - `#ferramenta:<nome> {json}` e a última mensagem do prompt é do usuário → chama `<nome>` com o
+ *   JSON (ou `{}` sem JSON válido);
  * - senão (inclusive depois do resultado da ferramenta) → `"eco: <última mensagem do usuário>"`.
  */
 function decide(options: CallOptions): Decision {
   const text = lastUserText(options.prompt);
   if (text.includes("#falha")) throw new Error("falha simulada do provedor fake");
-  const tool = /#ferramenta:([A-Za-z0-9_-]+)/.exec(text);
+  const tool = /#ferramenta:([A-Za-z0-9_-]+)(?:\s+(\{.*?\}))?/s.exec(text);
   const last = options.prompt[options.prompt.length - 1];
   if (tool?.[1] && last?.role === "user") {
-    return { kind: "tool", toolName: tool[1], id: `fake-call-${options.prompt.length}` };
+    let input = "{}";
+    try {
+      if (tool[2]) input = JSON.stringify(JSON.parse(tool[2]));
+    } catch {
+      // JSON inválido: chama com `{}`
+    }
+    return { kind: "tool", toolName: tool[1], id: `fake-call-${options.prompt.length}`, input };
   }
   return { kind: "text", text: `eco: ${text}` };
 }
@@ -58,7 +66,9 @@ function fakeLanguageModel(modelId: string) {
       const d = decide(options);
       return d.kind === "tool"
         ? {
-            content: [{ type: "tool-call", toolCallId: d.id, toolName: d.toolName, input: "{}" }],
+            content: [
+              { type: "tool-call", toolCallId: d.id, toolName: d.toolName, input: d.input },
+            ],
             finishReason: { unified: "tool-calls", raw: undefined },
             usage,
             warnings: [],
@@ -75,7 +85,7 @@ function fakeLanguageModel(modelId: string) {
       const parts: StreamPart[] = [{ type: "stream-start", warnings: [] }];
       if (d.kind === "tool") {
         parts.push(
-          { type: "tool-call", toolCallId: d.id, toolName: d.toolName, input: "{}" },
+          { type: "tool-call", toolCallId: d.id, toolName: d.toolName, input: d.input },
           { type: "finish", finishReason: { unified: "tool-calls", raw: undefined }, usage },
         );
       } else {

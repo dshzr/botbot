@@ -76,6 +76,8 @@ export type ServerDeps = {
   subscriptions?: SubscriptionManager;
   /** Troca a fábrica de provedores (testes). Padrão: `createProvider` do `@botbot/agent`. */
   createProvider?: typeof defaultCreateProvider;
+  /** Fetch das ferramentas de conector no Playground (testes: endereços de teste liberados). */
+  connectorFetch?: typeof fetch;
   /** Tempo real (WebSocket). Tudo opcional; os testes trocam o canal e encurtam os prazos. */
   realtime?: {
     /**
@@ -314,6 +316,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     embedderFor,
     subscriptions,
     createProvider: makeProvider,
+    ...(deps.connectorFetch ? { connectorFetch: deps.connectorFetch } : {}),
     ...(deps.playgroundPingMs !== undefined ? { pingIntervalMs: deps.playgroundPingMs } : {}),
   });
 

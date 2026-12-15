@@ -31,6 +31,8 @@ export type RunStep = {
   error: string | null;
   /** Duração em ms (inteiro). */
   ms: number;
+  /** Resultado reaproveitado de uma tentativa anterior do turno (a ferramenta não rodou de novo). */
+  reused?: boolean;
 };
 
 export const agentRuns = pgTable(

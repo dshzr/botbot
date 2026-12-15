@@ -52,7 +52,56 @@ export type RunTurnOptions = {
    * `error: "aborted"`, sem handoff.
    */
   signal?: AbortSignal;
+  /**
+   * Resultados das ferramentas com efeito colateral (`reuseOnRetry`) já executadas neste turno.
+   * Padrão: em memória, vale entre as tentativas desta chamada. O worker passa um guardado no
+   * Valkey para valer também na nova tentativa do job.
+   */
+  toolCache?: ToolResultCache;
 };
+
+/** Cache por turno: chave = nome da ferramenta + argumentos em JSON canônico. */
+export type ToolResultCache = {
+  get(key: string): Promise<unknown | undefined>;
+  set(key: string, value: unknown): Promise<void>;
+};
+
+export function memoryToolCache(): ToolResultCache {
+  const map = new Map<string, unknown>();
+  return {
+    get: async (key) => (map.has(key) ? structuredClone(map.get(key)) : undefined),
+    set: async (key, value) => {
+      map.set(key, structuredClone(value));
+    },
+  };
+}
+
+/** JSON com as chaves dos objetos em ordem (mesmo argumento → mesmo texto). */
+export function canonicalJson(value: unknown): string {
+  const norm = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(norm);
+    if (v && typeof v === "object") {
+      return Object.fromEntries(
+        Object.keys(v)
+          .sort()
+          .map((k) => [k, norm((v as Record<string, unknown>)[k])]),
+      );
+    }
+    return v;
+  };
+  return JSON.stringify(norm(value ?? null)) ?? "null";
+}
+
+export const toolCacheKey = (name: string, input: unknown) =>
+  `${name}\u0000${canonicalJson(input)}`;
+
+/** Resultado de erro das ferramentas de conector (`{ erro, mensagem }`): vira o erro do passo. */
+function toolFailure(output: unknown): string | null {
+  if (!output || typeof output !== "object") return null;
+  const { erro, mensagem } = output as { erro?: unknown; mensagem?: unknown };
+  if (typeof erro !== "string" || typeof mensagem !== "string") return null;
+  return scrubSecrets(`${erro}: ${mensagem}`).slice(0, MAX_ERROR_CHARS);
+}
 
 export class TurnTimeoutError extends Error {
   override name = "TurnTimeoutError";
@@ -167,14 +216,35 @@ async function runBotTool(
   input: unknown,
   steps: TurnStep[],
   timeoutMs: number | null,
+  cache: ToolResultCache | null,
 ): Promise<unknown> {
   const started = performance.now();
+  const key = bot.reuseOnRetry && cache ? toolCacheKey(name, input) : null;
+  if (key && cache) {
+    // Cache fora do ar não impede a chamada (só perde a reutilização).
+    const hit = await cache.get(key).catch(() => undefined);
+    if (hit !== undefined) {
+      steps.push({
+        type: "tool_call",
+        name,
+        input,
+        output: hit,
+        error: null,
+        ms: elapsed(started),
+        reused: true,
+      });
+      return hit;
+    }
+  }
   try {
     const run = bot.execute(input);
     const output = await (timeoutMs === null
       ? run
       : withTimeout(run, timeoutMs, `ferramenta ${name}`));
-    steps.push({ type: "tool_call", name, input, output, error: null, ms: elapsed(started) });
+    const error = toolFailure(output);
+    // Só sucesso é guardado: falha pode ser tentada de novo.
+    if (key && cache && error === null) await cache.set(key, output).catch(() => {});
+    steps.push({ type: "tool_call", name, input, output, error, ms: elapsed(started) });
     return output;
   } catch (err) {
     const error = sanitizeError(err);
@@ -184,11 +254,17 @@ async function runBotTool(
 }
 
 /** Envolve uma `BotTool` numa ferramenta do AI SDK que registra o passo e nunca lança. */
-function wrapTool(name: string, bot: BotTool, steps: TurnStep[], timeoutMs: number | null) {
+function wrapTool(
+  name: string,
+  bot: BotTool,
+  steps: TurnStep[],
+  timeoutMs: number | null,
+  cache: ToolResultCache | null,
+) {
   return tool({
     description: bot.description,
     inputSchema: bot.inputSchema as z.ZodType<unknown>,
-    execute: (input: unknown) => runBotTool(name, bot, input, steps, timeoutMs),
+    execute: (input: unknown) => runBotTool(name, bot, input, steps, timeoutMs, cache),
   });
 }
 
@@ -198,6 +274,7 @@ function wrapAgentTool(
   bot: BotTool,
   steps: TurnStep[],
   timeoutMs: number | null,
+  cache: ToolResultCache | null,
 ): AgentTool {
   const guarded: BotTool = {
     ...bot,
@@ -207,7 +284,7 @@ function wrapAgentTool(
     name,
     description: bot.description,
     inputSchema: bot.inputSchema,
-    execute: (input) => runBotTool(name, guarded, input, steps, timeoutMs),
+    execute: (input) => runBotTool(name, guarded, input, steps, timeoutMs, cache),
   };
 }
 
@@ -224,6 +301,7 @@ type AttemptContext = {
   signal: AbortSignal | undefined;
   /** Provedores que lançaram `SubscriptionNotConnectedError`. */
   notConnected: TurnResult["notConnected"];
+  toolCache: ToolResultCache;
 };
 
 async function attemptOnce(
@@ -260,7 +338,7 @@ async function attemptOnce(
         instructions: ctx.instructions,
         transcript: buildAgentTranscript(ctx.messages),
         images: input.config.multimodal.images ? agentImages(ctx.messages) : [],
-        tools: botTools.map(([n, b, t]) => wrapAgentTool(n, b, steps, t)),
+        tools: botTools.map(([n, b, t]) => wrapAgentTool(n, b, steps, t, ctx.toolCache)),
         effort: effort ?? null,
         maxOutputTokens: input.config.model.maxOutputTokens,
         maxSteps: MAX_TOOL_STEPS,
@@ -273,7 +351,7 @@ async function attemptOnce(
       });
     } else {
       const tools: ToolSet = {};
-      for (const [n, b, t] of botTools) tools[n] = wrapTool(n, b, steps, t);
+      for (const [n, b, t] of botTools) tools[n] = wrapTool(n, b, steps, t, ctx.toolCache);
       call = sdkCall(ctx, provider, modelId, tools, controller);
     }
     const result = await raceAbort(
@@ -376,6 +454,7 @@ export async function runTurn(input: TurnInput & RunTurnOptions): Promise<TurnRe
     usage: { inputTokens: 0, outputTokens: 0 },
     signal: input.signal,
     notConnected: [],
+    toolCache: input.toolCache ?? memoryToolCache(),
   };
 
   const principalModel = config.model.model ?? "";

@@ -63,5 +63,6 @@ export function sanitizeSteps(
     output: clean(st.output, secrets),
     error: clean(st.error, secrets),
     ms: Math.max(0, Math.round(st.ms)),
+    ...(st.reused ? { reused: true } : {}),
   }));
 }

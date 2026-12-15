@@ -59,6 +59,8 @@ export type PipelineDeps = {
   aborts: TurnAborts;
   now: () => Date;
   hooks?: PipelineHooks;
+  /** Fetch das ferramentas de conector (testes injetam um com endereços de teste liberados). */
+  connectorFetch?: typeof fetch;
 };
 
 /**

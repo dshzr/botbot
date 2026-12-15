@@ -7,6 +7,7 @@ import {
   attendantService,
   NotFoundError,
   normalizeConfigInput,
+  ownsConnectorTools,
   parseStoredConfig,
 } from "../services/attendants.ts";
 import { IdParams, invalidBody, issuesOf, notFound, UUID } from "./common.ts";
@@ -114,6 +115,11 @@ export async function attendantRoutes(app: FastifyInstance, opts: { db: Db }) {
       if (owned.length !== faqIds.length) {
         return reply.code(400).send({ error: "faq_invalido" });
       }
+    }
+    // Ferramentas de conector: só deste workspace (inexistente ou alheia → 400).
+    const toolIds = config.data.tools.connectorToolIds;
+    if (!(await ownsConnectorTools(db, request.ctx.workspaceId, toolIds))) {
+      return reply.code(400).send({ error: "ferramenta_invalida" });
     }
 
     const patch: Parameters<typeof svc.update>[3] = {};

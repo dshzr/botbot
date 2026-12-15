@@ -1,9 +1,13 @@
 import {
   ABORTED_ERROR,
+  type BotTool,
+  buildConnectorTools,
   CHATGPT_NOT_CONNECTED_MESSAGE,
   type ChatMessage,
   CLAUDE_NOT_CONNECTED_MESSAGE,
+  connectorToolSecrets,
   MAX_IMAGE_BYTES,
+  McpSessionPool,
   type ModelProvider,
   ProviderConfigError,
   redactSecret,
@@ -45,6 +49,7 @@ import { type Embedder, prepareKnowledge, workspaceEmbedder } from "@botbot/know
 import { type InboundJob, scheduleAutoReturn } from "@botbot/queue";
 import type { IngestDeps, PipelineDeps } from "./deps.ts";
 import { emit } from "./events.ts";
+import { toolCacheKey, valkeyToolCache } from "./tool-cache.ts";
 
 type Conversation = typeof conversations.$inferSelect;
 type Inbox = typeof inboxes.$inferSelect;
@@ -405,7 +410,7 @@ export async function conversationTurn(
   }
   const fallbackCfg = config.model.fallback;
   const fallback = fallbackCfg ? await buildProvider(ctx, fallbackCfg.providerId) : null;
-  const secrets = [principal.secret, fallback?.secret ?? null];
+  const secrets: (string | null)[] = [principal.secret, fallback?.secret ?? null];
   const redact = (text: string) =>
     secrets.reduce<string>((t, sec) => redactSecret(t, sec), text).slice(0, MAX_RUN_ERROR_CHARS);
 
@@ -419,6 +424,8 @@ export async function conversationTurn(
   const started = performance.now();
   let result: TurnResult | null = null;
   let failure: string | null = null;
+  // Sessões MCP só deste turno; fechadas no fim, com ou sem erro.
+  const mcpPool = new McpSessionPool(deps.connectorFetch ? { fetch: deps.connectorFetch } : {});
   try {
     let embedder: Embedder | null = null;
     if (config.knowledge.faqIds.length > 0) {
@@ -452,6 +459,27 @@ export async function conversationTurn(
       },
       { config, incoming },
     );
+    // Ferramentas dos conectores (segredos decifrados só lá dentro, nunca nos passos).
+    const connectorTools = await buildConnectorTools(
+      {
+        db: deps.db,
+        workspaceId: s.workspaceId,
+        masterKeys: deps.keys,
+        mcpPool,
+        reservedNames: Object.keys(knowledge.tools),
+        log: deps.log,
+        ...(deps.connectorFetch ? { fetch: deps.connectorFetch } : {}),
+      },
+      config.tools.connectorToolIds,
+    );
+    secrets.push(...connectorToolSecrets(connectorTools));
+    const tools: Record<string, BotTool> = { ...knowledge.tools, ...connectorTools };
+    // Resultado de POST/MCP que já deu certo sobrevive à nova tentativa do job (ver tool-cache).
+    const firstId = block[0]?.id ?? lastInboundId ?? "sem-bloco";
+    const toolCache = valkeyToolCache(
+      deps.valkey,
+      toolCacheKey(deps.lockPrefix, conversation.id, firstId),
+    );
     result = await runTurn({
       config,
       attendantName: loaded.attendant.name,
@@ -463,7 +491,8 @@ export async function conversationTurn(
         ...(summary ? [`Resumo da conversa anterior com este contato:\n${summary}`] : []),
         ...knowledge.extraContext,
       ],
-      tools: knowledge.tools,
+      tools,
+      toolCache,
       contextTokenBudget: CONTEXT_TOKEN_BUDGET,
       signal,
       ...(deps.timing.turnSleep ? { sleep: deps.timing.turnSleep } : {}),
@@ -473,6 +502,12 @@ export async function conversationTurn(
     deps.log.error({ error: failure }, "turno da conversa falhou");
   } finally {
     deps.aborts.unregister(conversation.id, controller);
+    await mcpPool.closeAll().catch((err) => {
+      deps.log.warn(
+        { errorType: err instanceof Error ? err.name : typeof err },
+        "falha ao fechar sessões MCP",
+      );
+    });
   }
   const durationMs = Math.round(performance.now() - started);
   const producer = (result?.usedFallback && fallback ? fallback.row : principal.row).kind;

@@ -1,8 +1,12 @@
 import {
+  type BotTool,
+  buildConnectorTools,
   CHATGPT_NOT_CONNECTED_MESSAGE,
   type ChatMessage,
   CLAUDE_NOT_CONNECTED_MESSAGE,
+  connectorToolSecrets,
   type createProvider,
+  McpSessionPool,
   type ModelProvider,
   ProviderConfigError,
   redactSecret,
@@ -93,6 +97,19 @@ export function splitMessages(messages: ChatMessage[]): {
   return { history: messages.slice(0, i), incoming: messages.slice(i) };
 }
 
+/** Troca os segredos em todo texto do valor (passos vão ao navegador sem truncar). */
+function redactDeep<T>(value: T, secrets: readonly (string | null)[]): T {
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") return secrets.reduce<string>((t, s) => redactSecret(t, s), v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    }
+    return v;
+  };
+  return walk(value) as T;
+}
+
 type Built = { row: ProviderRow; provider: ModelProvider; secret: string | null };
 
 const notReady = (reply: FastifyReply) => reply.code(409).send({ error: "attendant_not_ready" });
@@ -114,6 +131,8 @@ export async function playgroundRoutes(
     embedderFor?: (workspaceId: string) => Promise<Embedder>;
     subscriptions: SubscriptionManager;
     createProvider: typeof createProvider;
+    /** Fetch das ferramentas de conector (testes injetam um com endereços de teste). */
+    connectorFetch?: typeof fetch;
   },
 ) {
   const { db, keys, env } = opts;
@@ -181,7 +200,7 @@ export async function playgroundRoutes(
     if (!principal) return notReady(reply);
     const fallbackCfg = detail.config.model.fallback;
     const fallback = fallbackCfg ? await buildProvider(workspaceId, fallbackCfg.providerId) : null;
-    const secrets = [principal.secret, fallback?.secret ?? null];
+    const secrets: (string | null)[] = [principal.secret, fallback?.secret ?? null];
     const redact = (text: string) =>
       secrets.reduce<string>((t, s) => redactSecret(t, s), text).slice(0, MAX_RUN_ERROR_CHARS);
 
@@ -224,6 +243,8 @@ export async function playgroundRoutes(
     // FAQ: atendente sem FAQ não monta o embedder nem envia o evento `knowledge`.
     const hasFaq = config.knowledge.faqIds.length > 0;
     let knowledge: TurnKnowledge = { extraContext: [], tools: {}, hits: [], warning: null };
+    // Sessões MCP só deste turno; fechadas no fim, com ou sem erro.
+    const mcpPool = new McpSessionPool(opts.connectorFetch ? { fetch: opts.connectorFetch } : {});
     try {
       let embedder: Embedder | null = null;
       if (hasFaq) {
@@ -244,6 +265,21 @@ export async function playgroundRoutes(
         },
         { config, incoming },
       );
+      // Ferramentas dos conectores (segredos decifrados só lá dentro, nunca nos passos).
+      const connectorTools = await buildConnectorTools(
+        {
+          db,
+          workspaceId,
+          masterKeys: keys,
+          mcpPool,
+          reservedNames: Object.keys(knowledge.tools),
+          log: request.log,
+          ...(opts.connectorFetch ? { fetch: opts.connectorFetch } : {}),
+        },
+        config.tools.connectorToolIds,
+      );
+      secrets.push(...connectorToolSecrets(connectorTools));
+      const tools: Record<string, BotTool> = { ...knowledge.tools, ...connectorTools };
       result = await runTurn({
         config,
         attendantName: attendant.name,
@@ -252,7 +288,7 @@ export async function playgroundRoutes(
         history,
         incoming,
         extraContext: knowledge.extraContext,
-        tools: knowledge.tools,
+        tools,
         contextTokenBudget: CONTEXT_TOKEN_BUDGET,
         signal: disconnect.signal,
       });
@@ -261,6 +297,9 @@ export async function playgroundRoutes(
       request.log.error({ error: failure }, "playground turn failed");
     } finally {
       clearInterval(ping);
+      await mcpPool.closeAll().catch((err) => {
+        request.log.warn({ err }, "playground: falha ao fechar sessões MCP");
+      });
     }
     const durationMs = Math.round(performance.now() - started);
 
@@ -321,7 +360,7 @@ export async function playgroundRoutes(
           warning: knowledge.warning,
         });
       }
-      for (const step of result.steps) send("step", step);
+      for (const step of result.steps) send("step", redactDeep(step, secrets));
       if (result.status === "error") send("error", { message: TURN_FAILED_MESSAGE });
       send("reply", { text: result.replyText, handoff: result.handoff, close: result.close });
       send("usage", {

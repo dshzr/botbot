@@ -53,6 +53,22 @@ export function parseStoredConfig(raw: unknown): AttendantConfig {
   return AttendantConfigSchema.parse(raw);
 }
 
+/**
+ * Todas as ferramentas de conector existem e são deste workspace? Id repetido conta uma vez;
+ * id que não é UUID, inexistente ou de outro workspace → `false`. Desabilitada vale (só não
+ * é oferecida no turno).
+ */
+export async function ownsConnectorTools(
+  db: DbExecutor,
+  workspaceId: string,
+  ids: readonly string[],
+): Promise<boolean> {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return true;
+  const found = await scoped(db, workspaceId).connectorTools.getMany(wanted);
+  return found.length === wanted.length;
+}
+
 export class NotFoundError extends Error {
   override name = "NotFoundError";
 }

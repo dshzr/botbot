@@ -1,4 +1,13 @@
 export {
+  buildConnectorTools,
+  type ConnectorToolsDeps,
+  closeConnectorTools,
+  connectorToolSecrets,
+  MAX_EXPOSED_TOOL_NAME,
+  MCP_AUTH_SECRET,
+  toolSlug,
+} from "./connectors/build-tools.ts";
+export {
   buildHttpTool,
   HttpToolConfigError,
   type HttpToolDeps,
@@ -98,6 +107,7 @@ export { estimateTextTokens, estimateTokens, trimHistory } from "./turn/history-
 export { RULES_TEXT } from "./turn/rules.ts";
 export {
   ABORTED_ERROR,
+  canonicalJson,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   DEFAULT_TOOL_TIMEOUT_MS,
   EMPTY_REPLY_REASON,
@@ -105,13 +115,16 @@ export {
   isTransientError,
   MAX_TOOL_STEPS,
   MODEL_FAILURE_REASON,
+  memoryToolCache,
   RETRY_WAITS_MS,
   type RunTurnOptions,
   runTurn,
   STEP_LIMIT_REASON,
   sanitizeError,
   scrubSecrets,
+  type ToolResultCache,
   TurnTimeoutError,
+  toolCacheKey,
 } from "./turn/run-turn.ts";
 export { MAX_STEP_CHARS, MAX_STORED_STEPS, sanitizeSteps } from "./turn/steps.ts";
 export type {
