@@ -13,7 +13,7 @@ import WebSocket from "ws";
 import { z } from "zod";
 import { memoryCopilotAccess } from "../src/services/copilot/access.ts";
 import type { CopilotRunner } from "../src/services/copilot/runner.ts";
-import { createInternalSessions } from "../src/services/copilot-tools/inject.ts";
+import { checkToolPath, createInternalSessions } from "../src/services/copilot-tools/inject.ts";
 import { type CopilotTool, defineCopilotTool } from "../src/services/copilot-tools/types.ts";
 import { useOwner, useTestServer, valkeyUrl, WEB_URL } from "./helpers.ts";
 
@@ -302,6 +302,33 @@ describe("Copiloto: ativação (P8-12)", () => {
     expect((await thread(id)).messages.at(-1)?.text).toBe(
       "O Copiloto foi desativado; o turno foi encerrado.",
     );
+  });
+});
+
+describe("Copiloto: caminhos proibidos às ferramentas (P8-13)", () => {
+  it("bloqueia o próprio Copiloto, o MCP, login/sessão, assinaturas e truques de caminho", () => {
+    for (const url of [
+      "/api/copilot/threads",
+      "/api/copilot/enable",
+      "/api/mcp",
+      "/api/auth/sign-in/email",
+      "/api/auth/sign-out",
+      "/api/setup",
+      "/api/subscriptions/claude/login",
+      "/api/subscriptions/codex",
+      "/api/test/whatsapp/x/inbound",
+      "/api/ws",
+      "/api/public/chat/k/session",
+      "/api/attendants/../copilot/threads",
+      "/api/attendants/%2e%2e/copilot",
+      "/api/x/%2Fcopilot",
+      "/api/x\\copilot",
+      "/apix/copilot",
+    ]) {
+      expect(() => checkToolPath(url), url).toThrow();
+    }
+    expect(checkToolPath("/api/attendants?limit=5")).toBe("/api/attendants?limit=5");
+    expect(checkToolPath("/api/me")).toBe("/api/me");
   });
 });
 

@@ -9,7 +9,8 @@ export const INTERNAL_SESSION_HEADER = "x-botbot-internal";
 
 /**
  * Prefixos que as ferramentas nunca chamam: o próprio Copiloto (laço), o MCP e os tokens
- * pessoais (P8-11), login, setup, tempo real e rotas públicas.
+ * pessoais (P8-11), login e sessão, login nas assinaturas do dono (Claude/Codex), setup,
+ * tempo real, rotas públicas e o harness de teste.
  */
 const BLOCKED_PREFIXES = [
   "/api/copilot",
@@ -19,6 +20,8 @@ const BLOCKED_PREFIXES = [
   "/api/setup",
   "/api/ws",
   "/api/public",
+  "/api/subscriptions",
+  "/api/test",
 ];
 
 type Session = { ctx: RequestCtx; identity: Identity };
