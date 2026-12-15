@@ -7,7 +7,7 @@ import {
 } from "@botbot/channels";
 import { loadMasterKeys } from "@botbot/core";
 import { createDb } from "@botbot/db";
-import { createDiskStore } from "@botbot/files";
+import { createFileStore } from "@botbot/files";
 import {
   closePipelineQueues,
   createKnowledgeQueue,
@@ -30,7 +30,7 @@ const LOCK_PREFIX = "botbot:lock";
 const env = loadEnv();
 const log = createLogger(env);
 const db = createDb(env.DATABASE_URL);
-const files = createDiskStore(env.FILES_DIR);
+const files = createFileStore(env);
 const keys = loadMasterKeys(process.env);
 const queue = createKnowledgeQueue(env.VALKEY_URL);
 const pipelineQueues = createPipelineQueues(env.VALKEY_URL);

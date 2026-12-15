@@ -1,6 +1,6 @@
 import { loadMasterKeys } from "@botbot/core";
 import { createDb } from "@botbot/db";
-import { createDiskStore } from "@botbot/files";
+import { createFileStore } from "@botbot/files";
 import { createKnowledgeQueue, enqueueKnowledge } from "@botbot/queue";
 import { loadEnv } from "./env.ts";
 import { buildServer } from "./server.ts";
@@ -14,7 +14,7 @@ const app = buildServer({
   db,
   keys,
   env,
-  files: createDiskStore(env.FILES_DIR),
+  files: createFileStore(env),
   enqueue: (job) => enqueueKnowledge(queue, job),
 });
 

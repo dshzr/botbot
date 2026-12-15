@@ -1,51 +1,59 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import type { FileStore } from "./common.ts";
+import { createDiskStore } from "./disk.ts";
+import { createS3Store } from "./s3.ts";
 
-/** Armazenamento dos arquivos originais das fontes. O driver S3/MinIO entra no Plano 7. */
-export interface FileStore {
-  put(key: string, bytes: Uint8Array, mediaType: string): Promise<void>;
-  get(key: string): Promise<Uint8Array>;
-  delete(key: string): Promise<void>;
+export {
+  FileNotFoundError,
+  type FileStore,
+  FileStoreUnavailableError,
+  InvalidFileKeyError,
+} from "./common.ts";
+export { createDiskStore } from "./disk.ts";
+export { createS3Store, type S3StoreOptions } from "./s3.ts";
+
+/** Variáveis de ambiente que escolhem e configuram o armazenamento. */
+export interface FileStoreEnv {
+  /** `disk` (padrão) ou `s3`. */
+  FILES_DRIVER?: "disk" | "s3";
+  FILES_DIR: string;
+  S3_ENDPOINT?: string;
+  /** Padrão `us-east-1` (o MinIO aceita qualquer uma). */
+  S3_REGION?: string;
+  S3_BUCKET?: string;
+  S3_ACCESS_KEY_ID?: string;
+  S3_SECRET_ACCESS_KEY?: string;
 }
 
-export class InvalidFileKeyError extends Error {
-  override name = "InvalidFileKeyError";
-  constructor() {
-    super("chave de arquivo inválida");
+const S3_REQUIRED = [
+  "S3_ENDPOINT",
+  "S3_BUCKET",
+  "S3_ACCESS_KEY_ID",
+  "S3_SECRET_ACCESS_KEY",
+] as const;
+
+/** Nomes (nunca valores) das variáveis que o driver S3 exige e estão vazias ou faltando. */
+export function missingS3Vars(env: Partial<Record<string, unknown>>): string[] {
+  return S3_REQUIRED.filter((name) => {
+    const v = env[name];
+    return typeof v !== "string" || v.trim() === "";
+  });
+}
+
+/** Cria o armazenamento escolhido por `FILES_DRIVER`. */
+export function createFileStore(env: FileStoreEnv): FileStore {
+  if ((env.FILES_DRIVER ?? "disk") === "disk") return createDiskStore(env.FILES_DIR);
+  const missing = missingS3Vars(env as unknown as Record<string, unknown>);
+  if (missing.length > 0) {
+    throw new Error(`FILES_DRIVER=s3 exige as variáveis: ${missing.join(", ")}`);
   }
-}
-
-const KEY_PATTERN = /^[a-z0-9-]+(\/[a-z0-9-]+)*$/;
-
-function assertKey(key: string): void {
-  if (!KEY_PATTERN.test(key) || key.includes("..")) throw new InvalidFileKeyError();
-}
-
-/** Driver de disco: um arquivo por chave dentro de `dir` (o tipo de mídia fica na fonte, no banco). */
-export function createDiskStore(dir: string): FileStore {
-  const root = resolve(dir);
-  const pathOf = (key: string) => {
-    assertKey(key);
-    const full = resolve(join(root, key));
-    if (!full.startsWith(root + sep)) throw new InvalidFileKeyError();
-    return full;
-  };
-  return {
-    async put(key, bytes) {
-      const path = pathOf(key);
-      await mkdir(dirname(path), { recursive: true });
-      // Grava num temporário e renomeia: quem lê nunca vê arquivo pela metade.
-      const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-      await writeFile(tmp, bytes);
-      await rename(tmp, path);
-    },
-    async get(key) {
-      return new Uint8Array(await readFile(pathOf(key)));
-    },
-    async delete(key) {
-      await rm(pathOf(key), { force: true });
-    },
-  };
+  return createS3Store({
+    endpoint: env.S3_ENDPOINT as string,
+    region: env.S3_REGION?.trim() || "us-east-1",
+    bucket: env.S3_BUCKET as string,
+    accessKeyId: env.S3_ACCESS_KEY_ID as string,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY as string,
+    forcePathStyle: true,
+  });
 }
 
 export {
