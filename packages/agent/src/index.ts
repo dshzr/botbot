@@ -1,4 +1,33 @@
 export {
+  buildHttpTool,
+  HttpToolConfigError,
+  type HttpToolDeps,
+} from "./connectors/http-tool.ts";
+export {
+  HTTP_TOOL_MAX_REDIRECTS,
+  HTTP_TOOL_MAX_RESPONSE_BYTES,
+  HTTP_TOOL_MAX_TEXT_CHARS,
+  HTTP_TOOL_TIMEOUT_DEFAULT_MS,
+  HTTP_TOOL_TIMEOUT_MAX_MS,
+  HTTP_TOOL_TIMEOUT_MIN_MS,
+} from "./connectors/limits.ts";
+export {
+  hostAllowed,
+  renderJsonBody,
+  renderUrlTemplate,
+  TemplateVariableError,
+} from "./connectors/template.ts";
+export {
+  type HttpMethod,
+  type HttpToolDef,
+  type HttpToolErrorCode,
+  type HttpToolFailure,
+  type HttpToolHeader,
+  type HttpToolResult,
+  type HttpToolSuccess,
+  isHttpToolFailure,
+} from "./connectors/types.ts";
+export {
   bundledClaudeBin,
   type ClaudeCli,
   claudeCli,
@@ -17,6 +46,7 @@ export {
   assertSafeBaseUrl,
   createGuardedDispatcher,
   createGuardedFetch,
+  type GuardOptions,
   guardedFetch,
   isBlockedAddress,
   type LookupAll,
