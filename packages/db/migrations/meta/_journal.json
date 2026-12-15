@@ -64,6 +64,13 @@
       "when": 1797303296525,
       "tag": "0008_connectors",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797370759877,
+      "tag": "0009_copilot",
+      "breakpoints": true
     }
   ]
 }

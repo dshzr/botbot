@@ -28,6 +28,12 @@ export {
   type NewConnector,
   type NewConnectorTool,
 } from "./connectors.ts";
+export type {
+  AssistantMessage,
+  AssistantPending,
+  AssistantStep,
+  AssistantThread,
+} from "./copilot.ts";
 export { newId } from "./ids.ts";
 export { migrationsFolder, runMigrations } from "./migrate.ts";
 export { getByPublicKey, getBySlug, type PublicInbox } from "./public.ts";

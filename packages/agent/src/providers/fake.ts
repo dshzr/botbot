@@ -120,15 +120,23 @@ export function fakeProvider(): AiSdkProvider {
   };
 }
 
-const NEW_HEADER = "# Mensagens novas do contato (responda a elas)\n";
+/** Cabeçalhos do bloco novo: turno de atendimento e turno do Copiloto. */
+const NEW_HEADERS = [
+  "# Mensagens novas do contato (responda a elas)\n",
+  "# Mensagem nova do dono (responda a ela)\n",
+];
 
-/** Mensagens novas do contato: o que vem depois do cabeçalho do bloco novo, sem os rótulos. */
+/** Mensagens novas: o que vem depois do último cabeçalho do bloco novo, sem os rótulos. */
 function newBlock(transcript: string): string {
-  const i = transcript.lastIndexOf(NEW_HEADER);
+  let start = 0;
+  for (const h of NEW_HEADERS) {
+    const i = transcript.lastIndexOf(h);
+    if (i >= 0) start = Math.max(start, i + h.length);
+  }
   return transcript
-    .slice(i < 0 ? 0 : i + NEW_HEADER.length)
+    .slice(start)
     .split("\n")
-    .map((l) => l.replace(/^\[contato\]\s*/, ""))
+    .map((l) => l.replace(/^\[(?:contato|dono|sistema)\]\s*/, ""))
     .join("\n")
     .trim();
 }

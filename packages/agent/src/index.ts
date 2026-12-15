@@ -54,6 +54,32 @@ export {
   type McpTransportKind,
 } from "./connectors/types.ts";
 export {
+  buildCopilotTranscript,
+  COPILOT_MAX_OUTPUT_TOKENS,
+  COPILOT_MAX_TOOL_CALLS,
+  COPILOT_NEW_HEADER,
+  COPILOT_TURN_TIMEOUT_MS,
+  type CopilotHistoryItem,
+  type CopilotRuntimeTool,
+  type CopilotToolIo,
+  type RunCopilotInput,
+  type RunCopilotResult,
+  type RunCopilotStatus,
+  runCopilot,
+  toCopilotMessages,
+} from "./copilot/run-copilot.ts";
+export {
+  ASK_OWNER_TOOL,
+  ASK_SECRET_TOOL,
+  buildCopilotInstructions,
+} from "./copilot/system-prompt.ts";
+export {
+  neutralizeUntrusted,
+  UNTRUSTED_FIELD,
+  UNTRUSTED_TAG,
+  untrustedBlock,
+} from "./copilot/untrusted.ts";
+export {
   bundledClaudeBin,
   type ClaudeCli,
   claudeCli,
