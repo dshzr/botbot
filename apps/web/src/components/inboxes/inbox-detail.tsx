@@ -197,6 +197,7 @@ export function InboxDetail({
               value={form.attendantId}
               attendants={attendants}
               invalid={Boolean(errors.attendantId)}
+              disabled={disabled}
               onValueChange={(id) => update((f) => (f.attendantId = id), "attendantId")}
             />
           </FormField>

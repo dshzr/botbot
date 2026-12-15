@@ -30,6 +30,7 @@ export function AttendantSelect({
   onValueChange,
   attendants,
   invalid,
+  disabled,
 }: {
   id: string;
   mode: InboxMode;
@@ -37,6 +38,7 @@ export function AttendantSelect({
   onValueChange: (attendantId: string) => void;
   attendants: readonly AttendantSummary[];
   invalid?: boolean;
+  disabled?: boolean;
 }) {
   const humano = mode === "humano";
   return (
@@ -44,7 +46,7 @@ export function AttendantSelect({
       <NativeSelect
         id={id}
         value={humano ? "" : value}
-        disabled={humano}
+        disabled={disabled || humano}
         aria-invalid={invalid ? true : undefined}
         aria-describedby={humano ? `${id}-humano` : undefined}
         onChange={(e) => onValueChange(e.target.value)}

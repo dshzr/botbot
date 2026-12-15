@@ -212,12 +212,14 @@ export function TagsInput({
   placeholder,
   invalid,
   label,
+  disabled,
 }: {
   id: string;
   values: string[];
   onChange: (values: string[]) => void;
   placeholder?: string;
   invalid?: boolean;
+  disabled?: boolean;
   /** Nome curto do que se adiciona (para os botões: "Remover <item>"). */
   label: string;
 }) {
@@ -243,8 +245,9 @@ export function TagsInput({
               <button
                 type="button"
                 aria-label={`Remover ${v}`}
+                disabled={disabled}
                 onClick={() => onChange(values.filter((_, j) => j !== i))}
-                className="flex size-6 items-center justify-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex size-6 items-center justify-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
               >
                 <X className="size-3.5" strokeWidth={2.4} />
               </button>
@@ -257,6 +260,7 @@ export function TagsInput({
           id={id}
           value={text}
           placeholder={placeholder}
+          disabled={disabled}
           aria-invalid={invalid ? true : undefined}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -271,7 +275,7 @@ export function TagsInput({
           type="button"
           aria-label={`Adicionar ${label.toLocaleLowerCase("pt-BR")}`}
           onClick={add}
-          disabled={!text.trim()}
+          disabled={disabled || !text.trim()}
           className="flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary text-primary transition-opacity outline-none focus-visible:ring-4 focus-visible:ring-ring/30 disabled:opacity-40"
         >
           <Plus className="size-4" strokeWidth={2.4} />

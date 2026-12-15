@@ -113,6 +113,7 @@ export function WidgetSettings({
             values={form.allowedDomains}
             placeholder="loja.com.br"
             invalid={Boolean(errors["config.allowedDomains"])}
+            disabled={disabled}
             onChange={(values) =>
               update((f) => (f.allowedDomains = values), "config.allowedDomains")
             }

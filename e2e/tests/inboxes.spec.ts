@@ -9,6 +9,7 @@ type Inbox = {
   id: string;
   name: string;
   mode: string;
+  status: string;
   attendantId: string | null;
   config: { allowedDomains?: string[]; slug?: string; title?: string };
 };
@@ -126,7 +127,7 @@ test("cria uma Página pública com o slug loja, recusa slug repetido e abre /c/
     page.getByRole("link", { name: "Abrir página" }).click(),
   ]);
   await expect(popup).toHaveURL(/\/c\/loja$/);
-  await expect(popup.getByRole("heading", { name: "Atendimento da Loja" })).toBeVisible();
+  await expect(popup.getByRole("heading", { name: "Atendimento da Loja", level: 1 })).toBeVisible();
   await popup.close();
 
   // Slug repetido: erro no campo, sem sair do diálogo.
@@ -186,4 +187,22 @@ test("liga e desliga a caixa pelo editor do atendente", async ({ page }) => {
   await confirm.getByRole("button", { name: "Passar para Bia" }).click();
   await expect(page.getByRole("switch", { name: "Site da loja" })).toBeChecked();
   await expect.poll(async () => (await getInbox(page, widgetId)).attendantId).toBe(biaId);
+});
+
+test("encerra a caixa do widget e deixa tudo só para consulta", async ({ page }) => {
+  await signIn(page);
+  await page.goto(`/caixas-de-entrada/${widgetId}`);
+  await expect(page.getByRole("heading", { name: "Site da loja", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "Encerrar", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: /Encerrar “Site da loja”\?/ });
+  await confirm.getByRole("button", { name: "Encerrar caixa" }).click();
+  await expect(page.getByText("Esta caixa foi encerrada")).toBeVisible();
+  expect((await getInbox(page, widgetId)).status).toBe("encerrada");
+
+  // Caixa encerrada: nada editável, nem o atendente nem os domínios.
+  await expect(page.getByLabel("Nome", { exact: true })).toBeDisabled();
+  await expect(page.getByLabel("Atendente", { exact: true })).toBeDisabled();
+  await expect(page.getByLabel("Domínios permitidos", { exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Remover localhost" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Encerrar", exact: true })).toBeHidden();
 });
