@@ -271,6 +271,140 @@ describe("SessionManager", () => {
   });
 });
 
+describe("comandos concorrentes na mesma caixa", () => {
+  const alive = () => env.factory.sockets.filter((s) => !s.ended && !s.closed);
+
+  it("start + start ao mesmo tempo → um socket só vivo, o outro fechado", async () => {
+    const { inbox } = await makeWhatsappInbox(t.db());
+    await Promise.all([env.manager.start(inbox.id), env.manager.start(inbox.id)]);
+    await env.manager.idle();
+    expect(env.factory.sockets).toHaveLength(2);
+    expect(alive()).toHaveLength(1);
+    expect(alive()[0]).toBe(env.factory.last());
+
+    await env.manager.closeAll();
+    expect(alive()).toHaveLength(0);
+  });
+
+  it("start + logout ao mesmo tempo → termina desconectada, sem socket aberto e sem sessão", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    await env.manager.start(inbox.id);
+    env.factory.last().open("+5511999990020");
+    await env.manager.idle();
+    expect(await sessionRows(workspaceId, inbox.id)).toBeGreaterThan(0);
+
+    await Promise.all([env.manager.start(inbox.id), env.manager.logout(inbox.id)]);
+    await env.manager.idle();
+    expect(alive()).toHaveLength(0);
+    expect(env.manager.status(inbox.id)).toBeNull();
+    expect(await sessionRows(workspaceId, inbox.id)).toBe(0);
+    expect((await config(workspaceId, inbox.id)).status).toBe("desconectado");
+    expect(env.clock.pendingCount()).toBe(0);
+  });
+
+  it("queda da sessão antiga tratada depois de um start novo → nenhuma espera na órfã", async () => {
+    const { inbox } = await makeWhatsappInbox(t.db());
+    // Segura a gravação do status "reconectando" até o start novo terminar.
+    let gate: (() => void) | null = null;
+    let held: Promise<void> | null = null;
+    const manager = new SessionManager({
+      db: t.db(),
+      keys,
+      valkey: {
+        publish: async (_ch: string, raw: string) => {
+          if (raw.includes('"reconectando"') && !held) {
+            held = new Promise<void>((resolve) => {
+              gate = resolve;
+            });
+            await held;
+          }
+          return 1;
+        },
+      } as never,
+      eventsChannel: "teste:events",
+      createSocket: env.factory.create,
+      log,
+      timers: env.clock.timers,
+    });
+    await manager.start(inbox.id);
+    const old = env.factory.last();
+    old.open("+5511999990021");
+    await manager.idle();
+
+    old.close(428);
+    while (!gate) await new Promise((r) => setTimeout(r, 5));
+    await manager.start(inbox.id);
+    (gate as () => void)();
+    await manager.idle();
+    // A sessão antiga já saiu do mapa: dá tempo para o resto do tratamento dela rodar.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(env.clock.delays).toEqual([]);
+    expect(env.clock.pendingCount()).toBe(0);
+    expect(alive()).toEqual([env.factory.last()]);
+    await manager.closeAll();
+  });
+
+  it("closeAll durante um start que ainda está abrindo → nada fica vivo", async () => {
+    const { inbox } = await makeWhatsappInbox(t.db());
+    const starting = env.manager.start(inbox.id);
+    await env.manager.closeAll();
+    await starting;
+    await env.manager.idle();
+    expect(alive()).toHaveLength(0);
+    expect(env.manager.status(inbox.id)).toBeNull();
+    // Serviço desligando: comando que chega depois não abre socket.
+    expect(await env.manager.start(inbox.id)).toBe(false);
+    expect(alive()).toHaveLength(0);
+  });
+
+  it("erro num comando não trava a fila da caixa", async () => {
+    const { inbox } = await makeWhatsappInbox(t.db());
+    let fail = true;
+    const create = env.factory.create;
+    const manager = new SessionManager({
+      db: t.db(),
+      keys,
+      valkey: { publish: async () => 1 } as never,
+      eventsChannel: "teste:events",
+      createSocket: (input) => {
+        if (fail) {
+          fail = false;
+          throw new Error("fábrica falhou");
+        }
+        return create(input);
+      },
+      log,
+      timers: env.clock.timers,
+    });
+    const results = await Promise.allSettled([manager.start(inbox.id), manager.start(inbox.id)]);
+    expect(results[0]?.status).toBe("rejected");
+    expect(results[1]).toEqual({ status: "fulfilled", value: true });
+    expect(alive()).toHaveLength(1);
+    await manager.closeAll();
+  });
+
+  it("caixas diferentes seguem em paralelo: logout travado numa não segura a outra", async () => {
+    const a = await makeWhatsappInbox(t.db());
+    const b = await makeWhatsappInbox(t.db());
+    await env.manager.start(a.inbox.id);
+    const socketA = env.factory.last();
+    socketA.open("+5511999990022");
+    await env.manager.idle();
+    let release: () => void = () => {};
+    socketA.logout = () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+    const loggingOut = env.manager.logout(a.inbox.id);
+    expect(await env.manager.start(b.inbox.id)).toBe(true);
+    expect(env.manager.status(b.inbox.id)).not.toBeNull();
+    release();
+    await loggingOut;
+    expect(env.manager.status(a.inbox.id)).toBeNull();
+  });
+});
+
 describe("config da caixa", () => {
   it("PATCH do config preserva status, número, nome e motivo escritos pelo serviço", async () => {
     const { workspaceId, inbox } = await makeWhatsappInbox(t.db());

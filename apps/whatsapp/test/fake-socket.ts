@@ -14,6 +14,8 @@ export class FakeSocket implements WaSocket {
   pairingRequests: string[] = [];
   loggedOut = false;
   ended = false;
+  /** Conexão caiu (o Baileys não reabre um socket fechado). */
+  closed = false;
 
   constructor(readonly auth: AuthenticationState) {}
 
@@ -53,6 +55,7 @@ export class FakeSocket implements WaSocket {
     this.emit("connection.update", { connection: "open" });
   }
   close(statusCode: number): void {
+    this.closed = true;
     this.emit("connection.update", {
       connection: "close",
       lastDisconnect: { error: closeError(statusCode), date: new Date() },

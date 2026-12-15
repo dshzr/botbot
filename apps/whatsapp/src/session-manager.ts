@@ -90,6 +90,11 @@ function closeCode(update: Partial<ConnectionState>): number | undefined {
  */
 export class SessionManager {
   private readonly sessions = new Map<string, Session>();
+  /** Fila de comandos por caixa: start, stop e logout da mesma caixa rodam um de cada vez. */
+  private readonly ops = new Map<string, Promise<unknown>>();
+  /** Filas de eventos de sessões que já saíram do mapa e ainda estão terminando. */
+  private readonly retired = new Set<Promise<void>>();
+  private closed = false;
   private readonly timers: Timers;
 
   constructor(private readonly deps: SessionManagerDeps) {
@@ -104,15 +109,31 @@ export class SessionManager {
    * QR codes; com `pairingPhone` (E.164), pede o código de pareamento no lugar do QR.
    * Devolve `false` se a caixa não é `whatsapp_qr` ativa.
    */
-  async start(inboxId: string, opts: { pairingPhone?: string } = {}): Promise<boolean> {
+  start(inboxId: string, opts: { pairingPhone?: string } = {}): Promise<boolean> {
+    return this.serialize(inboxId, () => this.doStart(inboxId, opts));
+  }
+
+  /** Desliga a conexão (a sessão gravada fica; `connect` religa sem QR). */
+  stop(inboxId: string): Promise<void> {
+    return this.serialize(inboxId, () => this.doStop(inboxId));
+  }
+
+  /** Sai do WhatsApp (o aparelho some da lista do celular) e apaga a sessão da caixa. */
+  logout(inboxId: string): Promise<void> {
+    return this.serialize(inboxId, () => this.doLogout(inboxId));
+  }
+
+  private async doStart(inboxId: string, opts: { pairingPhone?: string }): Promise<boolean> {
+    if (this.closed) return false;
     const ref = await getWhatsappInbox(this.deps.db, inboxId);
-    if (!ref) return false;
+    if (!ref || this.closed) return false;
     const previous = this.sessions.get(inboxId);
-    if (previous) this.shutdownSocket(previous);
+    if (previous) this.retire(previous);
     const auth = await usePostgresAuthState(
       { db: this.deps.db, keys: this.deps.keys, workspaceId: ref.workspaceId },
       inboxId,
     );
+    if (this.closed) return false;
     const session: Session = {
       inboxId,
       workspaceId: ref.workspaceId,
@@ -128,16 +149,20 @@ export class SessionManager {
       chain: Promise.resolve(),
     };
     this.sessions.set(inboxId, session);
-    this.connect(session);
+    try {
+      this.connect(session);
+    } catch (err) {
+      // Socket não abriu: a caixa fica sem sessão neste processo (o próximo comando tenta de novo).
+      this.retire(session);
+      throw err;
+    }
     return true;
   }
 
-  /** Desliga a conexão (a sessão gravada fica; `connect` religa sem QR). */
-  async stop(inboxId: string): Promise<void> {
+  private async doStop(inboxId: string): Promise<void> {
     const session = this.sessions.get(inboxId);
     if (session) {
-      this.shutdownSocket(session);
-      this.sessions.delete(inboxId);
+      this.retire(session);
       await session.chain;
       await this.setStatus(session, { status: "desconectado", statusReason: null });
       return;
@@ -150,14 +175,12 @@ export class SessionManager {
       });
   }
 
-  /** Sai do WhatsApp (o aparelho some da lista do celular) e apaga a sessão da caixa. */
-  async logout(inboxId: string): Promise<void> {
+  private async doLogout(inboxId: string): Promise<void> {
     const session = this.sessions.get(inboxId);
     let workspaceId = session?.workspaceId;
     if (session) {
       const socket = session.socket;
-      this.shutdownSocket(session, { skipEnd: true });
-      this.sessions.delete(inboxId);
+      this.retire(session, { skipEnd: true });
       if (socket) {
         try {
           await socket.logout();
@@ -185,25 +208,58 @@ export class SessionManager {
     return this.sessions.get(inboxId)?.status ?? null;
   }
 
-  /** Espera os eventos de socket já recebidos terminarem de ser tratados. */
+  /** Espera os comandos e os eventos de socket já recebidos terminarem de ser tratados. */
   async idle(): Promise<void> {
-    let pending = [...this.sessions.values()].map((s) => s.chain);
+    const snapshot = () => [
+      ...this.ops.values(),
+      ...this.retired,
+      ...[...this.sessions.values()].map((s) => s.chain),
+    ];
+    let seen = new Set<Promise<unknown>>();
+    let pending = snapshot();
     while (pending.length > 0) {
-      await Promise.all(pending);
-      const next = [...this.sessions.values()].map((s) => s.chain);
-      pending = next.filter((c) => !pending.includes(c));
+      await Promise.allSettled(pending);
+      seen = new Set([...seen, ...pending]);
+      pending = snapshot().filter((p) => !seen.has(p));
     }
   }
 
-  /** Encerra todos os sockets sem mexer no status gravado (desligar o serviço). */
+  /**
+   * Encerra todos os sockets sem mexer no status gravado (desligar o serviço). Um start que ainda
+   * está abrindo não cria socket depois disto.
+   */
   async closeAll(): Promise<void> {
-    const all = [...this.sessions.values()];
-    this.sessions.clear();
-    for (const s of all) this.shutdownSocket(s);
-    await Promise.all(all.map((s) => s.chain));
+    this.closed = true;
+    await Promise.allSettled([...this.ops.values()]);
+    for (const s of [...this.sessions.values()]) this.retire(s);
+    await this.idle();
   }
 
   // --- interno ---
+
+  /** Roda `work` depois dos comandos anteriores da mesma caixa; um erro não trava a fila. */
+  private serialize<T>(inboxId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.ops.get(inboxId) ?? Promise.resolve();
+    const run = previous.then(work, work);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.ops.set(inboxId, tail);
+    void tail.then(() => {
+      if (this.ops.get(inboxId) === tail) this.ops.delete(inboxId);
+    });
+    return run;
+  }
+
+  /** Tira a sessão do mapa (se ainda for a atual), fecha o socket e anota a fila que sobra. */
+  private retire(session: Session, opts: { skipEnd?: boolean } = {}): void {
+    if (this.sessions.get(session.inboxId) === session) this.sessions.delete(session.inboxId);
+    this.shutdownSocket(session, opts);
+    const chain = session.chain;
+    this.retired.add(chain);
+    void chain.then(() => this.retired.delete(chain));
+  }
 
   private connect(session: Session): void {
     session.timer = undefined;
@@ -245,6 +301,7 @@ export class SessionManager {
         if (!session.pairingRequested) {
           session.pairingRequested = true;
           const code = await socket.requestPairingCode(session.pairingPhone);
+          if (!this.isCurrent(session, generation)) return;
           await this.publish(session.workspaceId, "whatsapp.pairing_code", {
             inboxId: session.inboxId,
             code,
@@ -259,11 +316,11 @@ export class SessionManager {
       await this.setStatus(session, { status: "aguardando_leitura", statusReason: null });
       return;
     }
-    if (update.connection === "open") return this.onOpen(session, socket);
-    if (update.connection === "close") return this.onClose(session, update);
+    if (update.connection === "open") return this.onOpen(session, generation, socket);
+    if (update.connection === "close") return this.onClose(session, generation, update);
   }
 
-  private async onOpen(session: Session, socket: WaSocket): Promise<void> {
+  private async onOpen(session: Session, generation: number, socket: WaSocket): Promise<void> {
     const phone = phoneFromJid(socket.user?.id);
     const displayName = socket.user?.name ?? socket.user?.notify ?? null;
     const taken =
@@ -273,8 +330,7 @@ export class SessionManager {
       );
     if (taken) {
       // Duas caixas no mesmo número responderiam em dobro: a segunda sai e perde a sessão.
-      this.shutdownSocket(session, { skipEnd: true });
-      this.sessions.delete(session.inboxId);
+      this.retire(session, { skipEnd: true });
       try {
         await socket.logout();
       } catch (err) {
@@ -293,13 +349,18 @@ export class SessionManager {
       });
       return;
     }
+    if (!this.isCurrent(session, generation)) return;
     session.attempt = 0;
     session.phone = phone;
     session.pairingPhone = null;
     await this.setStatus(session, { status: "conectado", statusReason: null, phone, displayName });
   }
 
-  private async onClose(session: Session, update: Partial<ConnectionState>): Promise<void> {
+  private async onClose(
+    session: Session,
+    generation: number,
+    update: Partial<ConnectionState>,
+  ): Promise<void> {
     const code = closeCode(update);
     session.socket = null;
     if (code === CLOSE_CODES.restartRequired) {
@@ -325,10 +386,13 @@ export class SessionManager {
     session.attempt += 1;
     this.deps.log.info({ inboxId: session.inboxId, code, delay }, "whatsapp caiu; religando");
     await this.setStatus(session, { status: "reconectando", statusReason: null });
-    if (!this.sessions.has(session.inboxId)) return;
-    session.timer = this.timers.setTimeout(() => {
-      if (this.sessions.get(session.inboxId) === session) this.connect(session);
+    // Um start, stop ou logout pode ter trocado a sessão durante a gravação: nada de espera órfã.
+    if (!this.isCurrent(session, generation) || this.closed) return;
+    const timer = this.timers.setTimeout(() => {
+      if (session.timer !== timer || !this.isCurrent(session, generation)) return;
+      this.connect(session);
     }, delay);
+    session.timer = timer;
   }
 
   /** Para de tentar; com `wipe`, apaga a sessão gravada (deslogado, banido, QR expirado). */
@@ -337,8 +401,7 @@ export class SessionManager {
     fields: { status: WhatsappStatus; statusReason: string },
     wipe: boolean,
   ): Promise<void> {
-    this.sessions.delete(session.inboxId);
-    this.shutdownSocket(session);
+    this.retire(session);
     if (wipe) await session.auth.clear();
     this.deps.log.warn({ inboxId: session.inboxId, status: fields.status }, "whatsapp encerrado");
     await this.setStatus(session, fields);
