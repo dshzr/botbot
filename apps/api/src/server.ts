@@ -27,6 +27,7 @@ import { sessionPlugin } from "./plugins/session.ts";
 import { createHub, type Hub } from "./realtime/hub.ts";
 import { attendantRoutes } from "./routes/attendants.ts";
 import { authRoutes } from "./routes/auth.ts";
+import { connectorRoutes } from "./routes/connectors.ts";
 import { conversationRoutes } from "./routes/conversations.ts";
 import { embeddingRoutes } from "./routes/embedding.ts";
 import { faqRoutes } from "./routes/faqs.ts";
@@ -76,7 +77,10 @@ export type ServerDeps = {
   subscriptions?: SubscriptionManager;
   /** Troca a fábrica de provedores (testes). Padrão: `createProvider` do `@botbot/agent`. */
   createProvider?: typeof defaultCreateProvider;
-  /** Fetch das ferramentas de conector no Playground (testes: endereços de teste liberados). */
+  /**
+   * Fetch das ferramentas de conector (Playground, teste de ferramenta e descoberta MCP). Testes:
+   * endereços de teste liberados. Padrão: o protegido no modo estrito.
+   */
   connectorFetch?: typeof fetch;
   /** Tempo real (WebSocket). Tudo opcional; os testes trocam o canal e encurtam os prazos. */
   realtime?: {
@@ -308,6 +312,11 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     hub,
     webUrl: env.WEB_URL,
     ...(rt.authTimeoutMs !== undefined ? { authTimeoutMs: rt.authTimeoutMs } : {}),
+  });
+  app.register(connectorRoutes, {
+    db,
+    keys: deps.keys,
+    ...(deps.connectorFetch ? { connectorFetch: deps.connectorFetch } : {}),
   });
   app.register(playgroundRoutes, {
     db,
