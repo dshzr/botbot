@@ -1,6 +1,7 @@
 "use client";
 
 import { BellRing, MessagesSquare, X } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConversationList, type ListStatus } from "@/components/conversations/conversation-list";
 import { Thread } from "@/components/conversations/thread";
@@ -77,6 +78,13 @@ export function ConversationsView({
   const [status, setStatus] = useState<ListStatus>("ready");
   const [loadingMore, setLoadingMore] = useState(false);
   const [selected, setSelected] = useState<string | null>(initialSelected);
+  // A conversa aberta segue o `?c=` da URL: o clique na notificação faz `router.push` para
+  // `/conversas?c=<id>` com a tela já montada, e o `useState` acima não veria a troca. O
+  // `replaceState` de `select` também atualiza `useSearchParams` (Next ≥ 14.1).
+  const urlSelected = useSearchParams().get("c");
+  useEffect(() => {
+    if (urlSelected) setSelected(urlSelected);
+  }, [urlSelected]);
   const { refresh: refreshCount } = useHandoffCount();
   const query = useRef({ filter, q });
   query.current = { filter, q };

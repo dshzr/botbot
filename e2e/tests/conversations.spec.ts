@@ -232,3 +232,90 @@ test("conversa em tempo real: bot, passagem, resposta rápida, devolver e encerr
 
   await visitor.context.close();
 });
+
+test("clique na notificação troca a conversa aberta e falha de envio não vaza para outra", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  // Notificação falsa que guarda as instâncias, para o teste "clicar" nela.
+  await page.addInitScript(() => {
+    const shown: { title: string; onclick: (() => void) | null }[] = [];
+    (window as unknown as { __notes: typeof shown }).__notes = shown;
+    class FakeNotification {
+      static permission = "granted";
+      static requestPermission = async () => "granted";
+      onclick: (() => void) | null = null;
+      constructor(readonly title: string) {
+        shown.push(this);
+      }
+      close() {}
+    }
+    Object.defineProperty(window, "Notification", { value: FakeNotification });
+  });
+  await signIn(page);
+  await page.goto("/conversas");
+  await page
+    .getByRole("radiogroup", { name: "Filtro" })
+    .getByRole("radio", { name: "Todas" })
+    .click();
+
+  const x = await openVisitor(browser);
+  await x.say("Sou o visitante X");
+  await expect(x.log).toContainText("eco: Sou o visitante X", { timeout: 20_000 });
+  const y = await openVisitor(browser);
+  await y.say("Sou o visitante Y");
+  await expect(y.log).toContainText("eco: Sou o visitante Y", { timeout: 20_000 });
+
+  const list = page.getByRole("list", { name: "Conversas" });
+  const itemX = list.getByRole("link").filter({ hasText: "Sou o visitante X" });
+  await itemX.click();
+  const thread = page.getByRole("log", { name: "Mensagens" });
+  await expect(thread).toContainText("Sou o visitante X");
+
+  // M1: a passagem de Y gera a notificação; o clique (router.push para /conversas?c=Y) abre Y.
+  const before = await page.evaluate(
+    () => (window as unknown as { __notes: unknown[] }).__notes.length,
+  );
+  await y.say(KEYWORD);
+  await expect(y.log).toContainText(HANDOFF, { timeout: 20_000 });
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __notes: unknown[] }).__notes.length))
+    .toBeGreaterThan(before);
+  await page.evaluate(() =>
+    (window as unknown as { __notes: { onclick: (() => void) | null }[] }).__notes
+      .at(-1)
+      ?.onclick?.(),
+  );
+  await expect(thread).toContainText("Sou o visitante Y");
+  await expect(thread).not.toContainText("Sou o visitante X");
+
+  // M2: o envio em Y falha depois que a pessoa já abriu X → nada de "Não foi enviada" em X.
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let failed!: () => void;
+  const done = new Promise<void>((resolve) => {
+    failed = resolve;
+  });
+  await page.route("**/api/conversations/*/messages", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await gate;
+    await route.fulfill({ status: 503, body: "{}" });
+    failed();
+  });
+  await page.getByLabel("Mensagem", { exact: true }).fill("Esta vai falhar");
+  await page.getByRole("button", { name: "Enviar", exact: true }).click();
+  await itemX.click();
+  await expect(thread).toContainText("Sou o visitante X");
+  release();
+  await done;
+  await page.waitForTimeout(500);
+  await expect(thread.getByText("Não foi enviada")).toHaveCount(0);
+  await expect(thread).not.toContainText("Esta vai falhar");
+  await page.unroute("**/api/conversations/*/messages");
+
+  await x.context.close();
+  await y.context.close();
+});

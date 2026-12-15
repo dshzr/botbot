@@ -205,6 +205,8 @@ export function Thread({
       );
       onChanged();
     } catch (err) {
+      // A pessoa já abriu outra conversa: a falha não pode aparecer nela.
+      if (current.current !== conversationId) return;
       const error = conversationError(err);
       setFailed((f) => {
         const existing = f.find((x) => x.localId === localId);
