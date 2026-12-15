@@ -130,6 +130,7 @@ describe("consultas públicas (sem workspace)", () => {
       channel: "widget",
       config: { color: "#0a84ff", allowedDomains: ["loja.com.br"] },
       status: "ativa",
+      publicKey: inbox.publicKey,
     });
     expect(await getByPublicKey(db, "chave-que-nao-existe")).toBeNull();
     await ws.inboxes.update(inbox.id, { status: "encerrada" });
@@ -150,6 +151,7 @@ describe("consultas públicas (sem workspace)", () => {
       channel: "pagina_publica",
       config: { slug: "atendimento", title: "Fale conosco" },
       status: "ativa",
+      publicKey: page.publicKey,
     });
     expect(await getBySlug(db, "outra")).toBeNull();
     await ws.inboxes.update(page.id, { status: "encerrada" });
@@ -378,6 +380,61 @@ describe("mensagens", () => {
         externalId: "z",
       }),
     ).rejects.toThrow(/conversa/);
+  });
+});
+
+describe("visão do visitante", () => {
+  it("findByExternalId acha o contato só na caixa certa", async () => {
+    const { db, a, b } = await twoWorkspaces();
+    const ws = scoped(db, a.id);
+    const { inbox, contact } = await seed(ws, "web:abc");
+    expect((await ws.contacts.findByExternalId(inbox.id, "web:abc"))?.id).toBe(contact.id);
+    expect(await ws.contacts.findByExternalId(inbox.id, "web:outro")).toBeNull();
+    expect(await scoped(db, b.id).contacts.findByExternalId(inbox.id, "web:abc")).toBeNull();
+  });
+
+  it("listVisibleToContact mostra entradas e saídas enviadas, só do próprio contato", async () => {
+    const { db, a } = await twoWorkspaces();
+    const ws = scoped(db, a.id);
+    const mine = await seed(ws, "v-mine");
+    const other = await ws.contacts.upsertByExternalId(mine.inbox.id, "v-other", {});
+    const otherConv = await ws.conversations.insert({
+      inboxId: mine.inbox.id,
+      contactId: other.id,
+    });
+    const base = { inboxId: mine.inbox.id, kind: "text" as const };
+    const inMsg = await ws.messages.insertInbound({
+      ...base,
+      conversationId: mine.conversation.id,
+      text: "oi",
+      externalId: "w1",
+    });
+    await ws.messages.insertInbound({
+      ...base,
+      conversationId: otherConv.id,
+      text: "de outro",
+      externalId: "w2",
+    });
+    const sent = await ws.messages.insertOutbound({
+      ...base,
+      conversationId: mine.conversation.id,
+      author: "bot",
+      text: "olá",
+    });
+    await ws.messages.setSendStatus(sent.id, "enviada", {});
+    await ws.messages.insertOutbound({
+      ...base,
+      conversationId: mine.conversation.id,
+      author: "bot",
+      text: "pendente",
+    });
+    const all = await ws.messages.listVisibleToContact(mine.contact.id, { limit: 100 });
+    expect(all.map((m) => m.text)).toEqual(["oi", "olá"]);
+    const after = await ws.messages.listVisibleToContact(mine.contact.id, {
+      after: inMsg?.createdAt,
+      limit: 100,
+    });
+    expect(after.map((m) => m.text)).toEqual(["olá"]);
   });
 });
 

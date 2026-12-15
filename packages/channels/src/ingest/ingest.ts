@@ -4,8 +4,6 @@ import type { IngestDeps } from "./deps.ts";
 import { emit } from "./events.ts";
 import { maybeSendOutOfHours } from "./outbox.ts";
 
-export type { IngestDeps } from "./deps.ts";
-
 export type IngestInput = {
   /** Workspace da caixa (a rota pública o tira de `getByPublicKey`/`getBySlug`). */
   workspaceId: string;
@@ -18,6 +16,9 @@ export type IngestInput = {
   mediaId?: string | null;
   receivedAt: Date;
 };
+
+/** `messageId`: a mensagem gravada agora ou, no reenvio, a que já existia. */
+export type IngestResult = { duplicate: boolean; conversationId: string; messageId: string };
 
 export class InboxUnavailableError extends Error {
   override name = "InboxUnavailableError";
@@ -35,10 +36,7 @@ const isUniqueViolation = (err: unknown) =>
  * de agrupamento (cada mensagem nova empurra o turno). Com a conversa com humano, só o aviso de
  * fora do horário (R-G) pode sair daqui.
  */
-export async function ingestInbound(
-  deps: IngestDeps,
-  input: IngestInput,
-): Promise<{ duplicate: boolean; conversationId: string }> {
+export async function ingestInbound(deps: IngestDeps, input: IngestInput): Promise<IngestResult> {
   const s = scoped(deps.db, input.workspaceId);
   const inbox = await s.inboxes.get(input.inboxId);
   if (inbox?.status !== "ativa") {
@@ -46,7 +44,9 @@ export async function ingestInbound(
   }
 
   const known = await s.messages.findByExternalId(inbox.id, input.externalId);
-  if (known) return { duplicate: true, conversationId: known.conversationId };
+  if (known) {
+    return { duplicate: true, conversationId: known.conversationId, messageId: known.id };
+  }
 
   const contact = await s.contacts.upsertByExternalId(inbox.id, input.contact.externalId, {
     name: input.contact.name,
@@ -83,7 +83,12 @@ export async function ingestInbound(
     mediaId: input.mediaId ?? null,
     externalId: input.externalId,
   });
-  if (!message) return { duplicate: true, conversationId: conversation.id };
+  if (!message) {
+    // Corrida com o mesmo id externo: a outra requisição gravou primeiro.
+    const other = await s.messages.findByExternalId(inbox.id, input.externalId);
+    if (!other) throw new Error("mensagem duplicada não encontrada");
+    return { duplicate: true, conversationId: other.conversationId, messageId: other.id };
+  }
   conversation =
     (await s.conversations.touch(conversation.id, "contact", input.receivedAt)) ?? conversation;
 
@@ -103,5 +108,5 @@ export async function ingestInbound(
   } else {
     await maybeSendOutOfHours(deps, s, inbox, conversation);
   }
-  return { duplicate: false, conversationId: conversation.id };
+  return { duplicate: false, conversationId: conversation.id, messageId: message.id };
 }

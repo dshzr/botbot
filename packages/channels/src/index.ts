@@ -1,3 +1,4 @@
+export * from "./ingest/index.ts";
 export {
   ChannelNotRegisteredError,
   type ChannelRegistry,
@@ -5,7 +6,6 @@ export {
   defaultChannelRegistry,
   getChannel,
   registerChannel,
-  webChannel,
 } from "./registry.ts";
 export type {
   Channel,
@@ -14,3 +14,4 @@ export type {
   ChannelInbox,
   DeliverInput,
 } from "./types.ts";
+export { webChatChannel } from "./web-chat.ts";

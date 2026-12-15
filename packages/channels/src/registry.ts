@@ -41,12 +41,3 @@ export function getChannel(kind: InboxChannel): Channel {
 export function defaultChannelRegistry(): ChannelRegistry {
   return defaultRegistry;
 }
-
-/**
- * Widget e página pública: o visitante recebe a mensagem pelo WebSocket público (Task 4), a
- * partir do evento `message.updated` que o job `outbound` publica ao marcar `enviada`. Aqui não
- * há nada a chamar; não há id externo.
- */
-export function webChannel(kind: "widget" | "pagina_publica"): Channel {
-  return { kind, deliver: async () => ({ externalId: null }) };
-}

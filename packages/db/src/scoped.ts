@@ -1022,6 +1022,20 @@ export function scoped(db: DbExecutor, workspaceId: string) {
         if (!row) throw new Error("falha ao gravar contato");
         return row;
       },
+      /** Contato da caixa pelo id externo, sem criar (rotas públicas de leitura). */
+      findByExternalId: async (inboxId: string, externalId: string) => {
+        const [row] = await db
+          .select()
+          .from(contacts)
+          .where(
+            and(
+              eq(contacts.inboxId, inboxId),
+              eq(contacts.externalId, externalId),
+              eq(contacts.workspaceId, workspaceId),
+            ),
+          );
+        return row ?? null;
+      },
       get: async (id: string) => {
         const [row] = await db
           .select()
@@ -1373,6 +1387,44 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           .orderBy(desc(messages.id))
           .limit(clampLimit(opts.limit, 50));
         return rows.reverse();
+      },
+      /**
+       * O que o visitante pode ver, em todas as conversas do contato: as mensagens dele e as
+       * saídas já `enviada`s (pendentes, com erro e canceladas nunca). Com `after`, as criadas
+       * depois dele (no máximo `limit`, das mais antigas); sem, as últimas `limit`. Sempre em
+       * ordem cronológica.
+       */
+      listVisibleToContact: async (contactId: string, opts: { after?: Date; limit: number }) => {
+        const limit = clampLimit(opts.limit, 100);
+        const where = and(
+          eq(messages.workspaceId, workspaceId),
+          eq(conversations.contactId, contactId),
+          or(
+            eq(messages.direction, "in"),
+            and(eq(messages.direction, "out"), eq(messages.sendStatus, "enviada")),
+          ),
+          // O cliente só conhece o milissegundo (ISO); o banco guarda microssegundos.
+          opts.after
+            ? sql`date_trunc('milliseconds', ${messages.createdAt}) > ${opts.after.toISOString()}::timestamptz`
+            : undefined,
+        );
+        const query = db
+          .select({ message: messages })
+          .from(messages)
+          .innerJoin(
+            conversations,
+            and(
+              eq(conversations.id, messages.conversationId),
+              eq(conversations.workspaceId, workspaceId),
+            ),
+          )
+          .where(where);
+        if (opts.after) {
+          const rows = await query.orderBy(asc(messages.createdAt), asc(messages.id)).limit(limit);
+          return rows.map((r) => r.message);
+        }
+        const rows = await query.orderBy(desc(messages.createdAt), desc(messages.id)).limit(limit);
+        return rows.map((r) => r.message).reverse();
       },
       /** Resultado do envio; `erro` guarda a mensagem de erro, os outros a limpam. */
       setSendStatus: async (

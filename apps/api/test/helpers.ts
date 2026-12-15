@@ -76,6 +76,7 @@ export function useTestServer(
       | "subscriptions"
       | "createProvider"
       | "realtime"
+      | "publicChat"
     >
   > = {},
 ) {

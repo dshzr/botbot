@@ -61,7 +61,11 @@ export type PipelineDeps = {
   hooks?: PipelineHooks;
 };
 
-/** O que a entrada de mensagens precisa (a API chama `ingestInbound` na Task 5). */
+/**
+ * Recorte das dependências do worker para os passos fora do turno (passagem, encerramento). A
+ * entrada de mensagens em si mora no `@botbot/channels` (a API também grava); este tipo cabe no
+ * `IngestDeps` de lá.
+ */
 export type IngestDeps = Pick<
   PipelineDeps,
   "db" | "valkey" | "queues" | "eventsChannel" | "log" | "now"

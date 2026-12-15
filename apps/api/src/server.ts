@@ -1,10 +1,19 @@
 import type { Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { createProvider as defaultCreateProvider, fakeAgentProvider } from "@botbot/agent";
+import type { IngestDeps } from "@botbot/channels";
 import type { MasterKeys } from "@botbot/core";
 import type { Db } from "@botbot/db";
 import type { FileStore } from "@botbot/files";
 import { type Embedder, workspaceEmbedder } from "@botbot/knowledge";
-import { createValkey, eventsChannel, subscribeEvents } from "@botbot/queue";
+import {
+  closePipelineQueues,
+  createPipelineQueues,
+  createValkey,
+  eventsChannel,
+  type PipelineQueues,
+  subscribeEvents,
+} from "@botbot/queue";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
 import Fastify, {
@@ -25,6 +34,7 @@ import { knowledgeSourceRoutes } from "./routes/knowledge-sources.ts";
 import { meRoutes } from "./routes/me.ts";
 import { playgroundRoutes } from "./routes/playground.ts";
 import { providerRoutes } from "./routes/providers.ts";
+import { publicChatRoutes } from "./routes/public-chat.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { subscriptionRoutes } from "./routes/subscriptions.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
@@ -34,6 +44,7 @@ import {
   createSubscriptionManager,
   type SubscriptionManager,
 } from "./services/subscription-login.ts";
+import { createVisitorLimits, type VisitorLimitsOptions } from "./services/visitor-limits.ts";
 
 export type ServerDeps = {
   db: Db;
@@ -63,8 +74,11 @@ export type ServerDeps = {
   createProvider?: typeof defaultCreateProvider;
   /** Tempo real (WebSocket). Tudo opcional; os testes trocam o canal e encurtam os prazos. */
   realtime?: {
-    /** Conexão base do Valkey (a inscrição usa `duplicate()`). Padrão: `VALKEY_URL`, aberta no primeiro socket. */
-    valkey?: Parameters<typeof subscribeEvents>[0];
+    /**
+     * Conexão de comandos do Valkey (a inscrição usa `duplicate()`; widget publica eventos e
+     * conta limites nela). Padrão: `VALKEY_URL`, aberta no primeiro uso.
+     */
+    valkey?: ReturnType<typeof createValkey>;
     /** Canal dos eventos (padrão `botbot:events`). */
     eventsChannel?: string;
     /** Intervalo do ping (padrão 25 s). */
@@ -72,7 +86,26 @@ export type ServerDeps = {
     /** Prazo do quadro de auth do visitante (padrão 5 s). */
     authTimeoutMs?: number;
   };
+  /**
+   * Widget e página pública. Usam a mesma conexão do Valkey do tempo real (`realtime.valkey`,
+   * ou `VALKEY_URL` aberta no primeiro uso) para os limites e os eventos.
+   */
+  publicChat?: {
+    /** Filas do atendimento (padrão: as do worker, em `VALKEY_URL`, abertas no primeiro uso). */
+    queues?: IngestDeps["queues"];
+    /** Prefixo das chaves dos limites (padrão `botbot`). */
+    limitsPrefix?: string;
+    /** Troca os limites (testes). */
+    limits?: Omit<VisitorLimitsOptions, "valkey" | "prefix">;
+    /** Troca a janela de agrupamento de todas as caixas (testes). */
+    groupingWindowMs?: number;
+    /** Pasta do `widget.js`/`page.js` (padrão: `apps/widget/dist`). */
+    scriptsDir?: string;
+  };
 };
+
+/** Saída do build do `@botbot/widget` no monorepo. */
+const DEFAULT_SCRIPTS_DIR = fileURLToPath(new URL("../../widget/dist/", import.meta.url));
 
 /** Quadros recebidos de até 4 KB (ruling R-P); o painel não manda nada. */
 const WS_MAX_PAYLOAD = 4 * 1024;
@@ -183,15 +216,18 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.register(embeddingRoutes, { db, enqueue: deps.enqueue, embedderFor });
   const rt = deps.realtime ?? {};
   let ownValkey: ReturnType<typeof createValkey> | null = null;
+  /** Conexão de comandos do processo (eventos, limites), aberta no primeiro uso. */
+  const commandValkey = () => {
+    if (rt.valkey) return rt.valkey;
+    if (!ownValkey) ownValkey = createValkey(env.VALKEY_URL);
+    return ownValkey;
+  };
   const hub = createHub({
     db,
     log: app.log,
     ...(rt.pingMs !== undefined ? { pingMs: rt.pingMs } : {}),
     subscribe: (handler) => {
-      if (!rt.valkey && !ownValkey) ownValkey = createValkey(env.VALKEY_URL);
-      const base = rt.valkey ?? ownValkey;
-      if (!base) throw new Error("Valkey indisponível");
-      return subscribeEvents(base, handler, rt.eventsChannel ?? eventsChannel(), (err) =>
+      return subscribeEvents(commandValkey(), handler, rt.eventsChannel ?? eventsChannel(), (err) =>
         app.log.warn(
           { errorType: err instanceof Error ? err.name : typeof err },
           "erro na inscrição de eventos",
@@ -202,9 +238,48 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.decorate("realtime", { stats: () => hub.stats() });
   // Antes do `preClose` do @fastify/websocket (que fecha o resto sem código): os sockets do hub
   // saem com 1001, depois a inscrição e o timer.
+  const pc = deps.publicChat ?? {};
+  let ownQueues: PipelineQueues | null = null;
+  let limits: ReturnType<typeof createVisitorLimits> | null = null;
+  let ingestDeps: IngestDeps | null = null;
   app.addHook("preClose", async () => {
     await hub.close();
+    if (ownQueues) await closePipelineQueues(ownQueues).catch(() => {});
     if (ownValkey) await ownValkey.quit().catch(() => ownValkey?.disconnect());
+  });
+  app.register(publicChatRoutes, {
+    db,
+    webUrl: env.WEB_URL,
+    scriptsDir: pc.scriptsDir ?? DEFAULT_SCRIPTS_DIR,
+    limits: () => {
+      limits ??= createVisitorLimits({
+        ...pc.limits,
+        valkey: commandValkey(),
+        prefix: pc.limitsPrefix ?? "botbot",
+      });
+      return limits;
+    },
+    ingestDeps: () => {
+      if (!ingestDeps) {
+        let queues = pc.queues;
+        if (!queues) {
+          ownQueues = createPipelineQueues(env.VALKEY_URL);
+          queues = ownQueues;
+        }
+        ingestDeps = {
+          db,
+          valkey: commandValkey(),
+          queues,
+          eventsChannel: rt.eventsChannel ?? eventsChannel(),
+          log: app.log,
+          now: () => new Date(),
+          ...(pc.groupingWindowMs !== undefined
+            ? { timing: { groupingWindowMs: pc.groupingWindowMs } }
+            : {}),
+        };
+      }
+      return ingestDeps;
+    },
   });
   app.register(wsRoutes, {
     db,

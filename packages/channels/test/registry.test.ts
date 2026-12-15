@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ChannelNotRegisteredError, createChannelRegistry, webChannel } from "../src/index.ts";
+import { ChannelNotRegisteredError, createChannelRegistry, webChatChannel } from "../src/index.ts";
 
 describe("registro de canais", () => {
   it("acha o canal pelo tipo, troca ao registrar de novo e recusa tipo ausente", async () => {
-    const reg = createChannelRegistry([webChannel("widget")]);
+    const reg = createChannelRegistry([webChatChannel("widget")]);
     expect(reg.get("widget").kind).toBe("widget");
     expect(() => reg.get("whatsapp_qr")).toThrow(ChannelNotRegisteredError);
     const custom = { kind: "widget" as const, deliver: async () => ({ externalId: "x" }) };
@@ -11,8 +11,11 @@ describe("registro de canais", () => {
     expect(reg.get("widget")).toBe(custom);
   });
 
-  it("canal web não chama nada e não tem id externo", async () => {
-    const out = await webChannel("pagina_publica").deliver({} as never);
-    expect(out).toEqual({ externalId: null });
+  it("canal web (widget e página pública) não chama nada e não tem id externo", async () => {
+    for (const kind of ["widget", "pagina_publica"] as const) {
+      const channel = webChatChannel(kind);
+      expect(channel.kind).toBe(kind);
+      expect(await channel.deliver({} as never)).toEqual({ externalId: null });
+    }
   });
 });

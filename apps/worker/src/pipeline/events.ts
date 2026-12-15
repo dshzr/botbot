@@ -1,7 +1,6 @@
-import { type BotbotEvent, type EventType, publishEvent } from "@botbot/queue";
-import type { Redis } from "ioredis";
-import type { Logger } from "pino";
+import type { BotbotEvent } from "@botbot/queue";
 
+export { emit } from "@botbot/channels";
 export { publishEvent, subscribeEvents } from "@botbot/queue";
 
 /** Turnos em andamento por conversa: o evento `conversation.state` cancela o da conversa. */
@@ -42,21 +41,4 @@ export function onConversationState(aborts: TurnAborts) {
     if (typeof conversationId !== "string" || state === "bot") return;
     aborts.abort(conversationId, "conversa_com_humano");
   };
-}
-
-/** Publica sem derrubar o fluxo: o evento é aviso de tela, o banco é a fonte da verdade. */
-export async function emit(
-  deps: { valkey: Pick<Redis, "publish">; eventsChannel: string; log: Logger },
-  workspaceId: string,
-  type: EventType,
-  payload: Record<string, unknown>,
-): Promise<void> {
-  try {
-    await publishEvent(deps.valkey, { type, workspaceId, payload }, deps.eventsChannel);
-  } catch (err) {
-    deps.log.warn(
-      { errorType: err instanceof Error ? err.name : typeof err, type },
-      "evento não publicado",
-    );
-  }
 }

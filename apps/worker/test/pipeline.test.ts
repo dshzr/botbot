@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAttemptRequest, AgentProvider } from "@botbot/agent";
-import { type Channel, createChannelRegistry } from "@botbot/channels";
+import { type Channel, createChannelRegistry, ingestInbound } from "@botbot/channels";
 import { type AttendantConfig, AttendantConfigSchema, loadMasterKeys } from "@botbot/core";
 import {
   agentRuns,
@@ -36,7 +36,6 @@ import {
 } from "../src/pipeline/conversation-turn.ts";
 import type { PipelineDeps } from "../src/pipeline/deps.ts";
 import { createTurnAborts } from "../src/pipeline/events.ts";
-import { ingestInbound } from "../src/pipeline/ingest.ts";
 import { conversationLockKey } from "../src/pipeline/lock.ts";
 import { processAutoReturn } from "../src/pipeline/timers-job.ts";
 import { startPipelineWorkers } from "../src/pipeline/workers.ts";
@@ -294,7 +293,11 @@ describe("pipeline de mensagens", () => {
     const first = await send("olá", { externalId: "m-1" });
     await waitFor(() => deliveries.length === 1, "resposta");
     const again = await send("olá", { externalId: "m-1" });
-    expect(again).toEqual({ duplicate: true, conversationId: first.conversationId });
+    expect(again).toEqual({
+      duplicate: true,
+      conversationId: first.conversationId,
+      messageId: first.messageId,
+    });
     await sleep(GROUPING_MS * 3);
     expect(calls).toHaveLength(1);
     expect(deliveries).toHaveLength(1);

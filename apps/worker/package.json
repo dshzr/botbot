@@ -27,8 +27,5 @@
   },
   "devDependencies": {
     "pdf-lib": "1.17.1"
-  },
-  "exports": {
-    "./ingest": "./src/pipeline/ingest.ts"
   }
 }

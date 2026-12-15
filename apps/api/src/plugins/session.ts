@@ -18,6 +18,11 @@ declare module "fastify" {
     public?: boolean;
     /** Rota que aceita `multipart/form-data` no lugar de JSON (só o upload de fontes). */
     allowMultipart?: boolean;
+    /**
+     * Rota do visitante (`/api/public/chat/*`): a checagem de `Origin` é a da caixa (feita na
+     * própria rota), não a do painel. A exigência de JSON continua valendo.
+     */
+    publicCors?: boolean;
   }
 }
 
@@ -62,7 +67,8 @@ export const sessionPlugin = fp<{ auth: Auth; db: Db; webUrl: string }>(async (a
     const route = request.routeOptions.url;
     if (route === AUTH_BASE_PATH || route?.startsWith(`${AUTH_BASE_PATH}/`)) return;
     const origin = request.headers.origin;
-    if (origin !== undefined && origin !== webOrigin) {
+    const ownOriginCheck = request.routeOptions.config?.publicCors === true;
+    if (!ownOriginCheck && origin !== undefined && origin !== webOrigin) {
       return reply.code(403).send({ error: "bad_origin" });
     }
     const contentType = request.headers["content-type"];

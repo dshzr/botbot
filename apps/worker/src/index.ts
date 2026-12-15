@@ -1,5 +1,5 @@
 import { createGuardedFetch, createProvider } from "@botbot/agent";
-import { defaultChannelRegistry, registerChannel, webChannel } from "@botbot/channels";
+import { defaultChannelRegistry, registerChannel, webChatChannel } from "@botbot/channels";
 import { loadMasterKeys } from "@botbot/core";
 import { createDb } from "@botbot/db";
 import { createDiskStore } from "@botbot/files";
@@ -33,8 +33,8 @@ const valkey = createValkey(env.VALKEY_URL);
 valkey.on("error", (err) => log.error({ errorType: err.name }, "erro na conexão do Valkey"));
 
 // Widget e página pública: a resposta chega ao visitante pelo WebSocket (evento da mensagem).
-registerChannel(webChannel("widget"));
-registerChannel(webChannel("pagina_publica"));
+registerChannel(webChatChannel("widget"));
+registerChannel(webChatChannel("pagina_publica"));
 
 const worker = startWorker(
   {

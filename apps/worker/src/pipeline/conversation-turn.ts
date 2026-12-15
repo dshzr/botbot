@@ -11,6 +11,7 @@ import {
   sanitizeError,
   type TurnResult,
 } from "@botbot/agent";
+import { maybeSendOutOfHours, sendOutbound } from "@botbot/channels";
 import {
   type AttendantConfig,
   decryptSecret,
@@ -38,7 +39,6 @@ import { type InboundJob, scheduleAutoReturn } from "@botbot/queue";
 import { type LoadedAttendant, loadAttendant } from "./attendant.ts";
 import type { IngestDeps, PipelineDeps } from "./deps.ts";
 import { emit } from "./events.ts";
-import { maybeSendOutOfHours, sendOutbound } from "./outbox.ts";
 
 type Conversation = typeof conversations.$inferSelect;
 type Inbox = typeof inboxes.$inferSelect;

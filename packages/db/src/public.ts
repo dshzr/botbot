@@ -13,6 +13,7 @@ const publicFields = {
   channel: inboxes.channel,
   config: inboxes.config,
   status: inboxes.status,
+  publicKey: inboxes.publicKey,
 };
 
 export type PublicInbox = {
@@ -21,6 +22,7 @@ export type PublicInbox = {
   channel: (typeof inboxes.$inferSelect)["channel"];
   config: (typeof inboxes.$inferSelect)["config"];
   status: "ativa";
+  publicKey: string;
 };
 
 export async function getByPublicKey(

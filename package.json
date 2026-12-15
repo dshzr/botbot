@@ -8,6 +8,7 @@
   "packageManager": "pnpm@11.0.8",
   "scripts": {
     "dev": "turbo run dev",
+    "build": "turbo run build",
     "test": "vitest run",
     "e2e": "pnpm --filter @botbot/e2e test",
     "lint": "biome check .",
