@@ -235,6 +235,12 @@ export function mountChat(opts: ChatOptions): Chat {
     button.disabled = true;
     status.textContent = "";
     try {
+      // Quem digita antes da sessão abrir espera o token; sem ele a API recusaria a mensagem.
+      if (!token) await ready;
+      if (!token) {
+        status.textContent = SEND_FAILED;
+        return;
+      }
       const res = await deps.fetch(`${base}/messages`, {
         method: "POST",
         headers: headers(true),

@@ -6,6 +6,14 @@ import type { Tema } from "./theme";
 
 const API_URL = (process.env.API_URL ?? "http://localhost:3001").replace(/\/+$/, "");
 
+/**
+ * Base da API vista pelo navegador para o que não passa pela reescrita `/api/*` do Next (o
+ * WebSocket): `PUBLIC_API_URL`; sem ela, a mesma origem em produção e a API direto em dev.
+ */
+export const BROWSER_API_URL = (
+  process.env.PUBLIC_API_URL || (process.env.NODE_ENV === "production" ? "" : API_URL)
+).replace(/\/+$/, "");
+
 export type Identity = {
   user: { id: string; name: string; email: string };
   workspace: { id: string; name: string; timezone: string };

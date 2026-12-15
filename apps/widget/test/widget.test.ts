@@ -186,6 +186,34 @@ describe("chat do visitante", () => {
     expect(input.value).toBe("");
   });
 
+  it("enviar antes da sessão abrir espera o token em vez de mandar sem ele", async () => {
+    let openSession = () => {};
+    const gate = new Promise<void>((resolve) => {
+      openSession = resolve;
+    });
+    const slowDeps = deps();
+    const fastFetch = slowDeps.fetch;
+    slowDeps.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/session")) await gate;
+      return fastFetch(url, init);
+    }) as typeof fetch;
+    const root = document.createElement("div");
+    document.body.append(root);
+    const chat = mountChat({ root, apiBase: API, publicKey: KEY, mode: "page", deps: slowDeps });
+    const input = root.querySelector<HTMLTextAreaElement>("textarea");
+    if (!input) throw new Error("sem campo");
+    input.value = "cheguei cedo";
+    root.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls.some((c) => c.init.method === "POST" && c.url.endsWith("/messages"))).toBe(false);
+    openSession();
+    await chat.ready;
+    await new Promise((r) => setTimeout(r, 0));
+    const post = calls.find((c) => c.url.endsWith("/messages") && c.init.method === "POST");
+    expect(post && headerOf(post, "x-visitor-token")).toBe(TOKEN);
+    expect(root.textContent).toContain("cheguei cedo");
+  });
+
   it("429 mostra o aviso de calma para o visitante", async () => {
     const { root } = await mounted();
     routes = (call) =>

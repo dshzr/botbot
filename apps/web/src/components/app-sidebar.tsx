@@ -19,6 +19,7 @@ import { apiFetch } from "@/lib/api";
 import type { Tema } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { isActive, NAV_ITEMS } from "./nav-items";
+import { useHandoffCount } from "./realtime";
 
 type Props = {
   tema: Tema;
@@ -55,6 +56,23 @@ function SairButton({ className }: { className?: string }) {
 }
 
 /** Barra lateral de vidro (desktop): itens em cápsula, conta, aparência e sair no rodapé. */
+/** Selo "Para responder" ao lado de Conversas (vem do tempo real; some sem nada pendente). */
+function HandoffBadge({ className }: { className?: string }) {
+  const { count } = useHandoffCount();
+  if (!count) return null;
+  return (
+    <span
+      className={cn(
+        "inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-[11px] font-semibold text-white tabular-nums",
+        className,
+      )}
+    >
+      <span className="sr-only">, para responder: </span>
+      {count}
+    </span>
+  );
+}
+
 export function AppSidebar({ tema, user, workspaceName }: Props) {
   const pathname = usePathname();
   return (
@@ -91,6 +109,7 @@ export function AppSidebar({ tema, user, workspaceName }: Props) {
                     >
                       <item.icon strokeWidth={active ? 2.4 : 2} />
                       <span>{item.label}</span>
+                      {item.href === "/conversas" ? <HandoffBadge className="ml-auto" /> : null}
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 );
@@ -136,7 +155,12 @@ export function TabBar() {
               active ? "bg-sidebar-accent text-primary" : "text-foreground/80",
             )}
           >
-            <item.icon className="size-[22px]" strokeWidth={active ? 2.4 : 1.8} />
+            <span className="relative">
+              <item.icon className="size-[22px]" strokeWidth={active ? 2.4 : 1.8} />
+              {item.href === "/conversas" ? (
+                <HandoffBadge className="absolute -top-1.5 -right-2.5 h-4 min-w-4 px-1 text-[10px]" />
+              ) : null}
+            </span>
             {/* Sete abas não cabem com rótulo num iPhone: só ícone abaixo de 640px. */}
             <span className="sr-only max-w-full truncate px-0.5 sm:not-sr-only">{item.curto}</span>
           </Link>

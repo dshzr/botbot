@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { ChatMount } from "./chat-mount";
 
 // Página pública de uma caixa (`/c/<slug>`): fora do grupo `(app)`, sem login e sem o cookie do
 // painel. Os dados vêm da API no servidor; a conversa é o `page.js` da API (mesmo código do
-// widget), em tela cheia dentro de `#botbot-chat`.
+// widget), em tela cheia dentro de `#botbot-chat` (montado por `ChatMount` depois da hidratação).
 
 const API_URL = (process.env.API_URL ?? "http://localhost:3001").replace(/\/+$/, "");
 /**
@@ -49,20 +50,23 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function PublicChatPage({ params }: Props) {
   const page = await loadPage((await params).slug);
   if (!page) notFound();
+  const color = page.color && /^#[0-9a-f]{6}$/i.test(page.color) ? page.color : null;
   return (
-    <div className="flex h-svh flex-col">
-      <header className="border-b px-5 py-4">
-        <h1 className="text-lg font-semibold">{page.title ?? "Atendimento"}</h1>
-        {page.description ? (
-          <p className="text-sm text-muted-foreground">{page.description}</p>
-        ) : null}
+    <div className="flex h-dvh flex-col bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <header
+        className="shrink-0 border-b border-border/70 px-5 py-3.5"
+        style={color ? { borderTop: `4px solid ${color}` } : undefined}
+      >
+        <div className="mx-auto w-full max-w-3xl">
+          <h1 className="truncate text-headline font-semibold">{page.title ?? "Atendimento"}</h1>
+          {page.description ? (
+            <p className="line-clamp-2 text-footnote text-muted-foreground">{page.description}</p>
+          ) : null}
+        </div>
       </header>
-      <div id="botbot-chat" className="min-h-0 flex-1" />
-      <script
-        async
-        src={`${BROWSER_API_URL}/api/public/page.js`}
-        data-botbot-inbox={page.publicKey}
-      />
+      <main className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
+        <ChatMount src={`${BROWSER_API_URL}/api/public/page.js`} publicKey={page.publicKey} />
+      </main>
     </div>
   );
 }
