@@ -1,48 +1,13 @@
 import { type Db, type mediaObjects, newId, scoped } from "@botbot/db";
-import type { FileStore } from "@botbot/files";
+import { ALLOWED_MEDIA_TYPES, type FileStore, MAX_MEDIA_BYTES, magicMatches } from "@botbot/files";
 import multipart from "@fastify/multipart";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { IdParams, invalidBody, notFound } from "./common.ts";
 
 type Media = typeof mediaObjects.$inferSelect;
 
-export const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
-
-/** Tipos aceitos (R-AC). Imagem e PDF têm a assinatura dos primeiros bytes conferida. */
-const ALLOWED = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "application/pdf",
-  "audio/ogg",
-  "audio/mpeg",
-  "audio/mp4",
-  "audio/webm",
-  "audio/wav",
-]);
-
-const startsWith = (bytes: Buffer, sig: number[], offset = 0) =>
-  bytes.length >= offset + sig.length && sig.every((b, i) => bytes[offset + i] === b);
-const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
-
-/** Os bytes batem com o tipo declarado? Áudio não tem checagem (formatos com cabeçalho variável). */
-export function magicMatches(mediaType: string, bytes: Buffer): boolean {
-  switch (mediaType) {
-    case "image/png":
-      return startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    case "image/jpeg":
-      return startsWith(bytes, [0xff, 0xd8, 0xff]);
-    case "image/gif":
-      return startsWith(bytes, ascii("GIF87a")) || startsWith(bytes, ascii("GIF89a"));
-    case "image/webp":
-      return startsWith(bytes, ascii("RIFF")) && startsWith(bytes, ascii("WEBP"), 8);
-    case "application/pdf":
-      return startsWith(bytes, ascii("%PDF-"));
-    default:
-      return true;
-  }
-}
+// Regras de tipo e tamanho moram em @botbot/files (o serviço do WhatsApp usa as mesmas).
+export { MAX_MEDIA_BYTES, magicMatches };
 
 /** Nome seguro para o `Content-Disposition`: ASCII sem aspas e a versão UTF-8 codificada. */
 export function contentDisposition(filename: string | null): string {
@@ -100,7 +65,7 @@ export async function mediaRoutes(app: FastifyInstance, opts: { db: Db; files: F
         return invalidBody(reply, [{ path: "file", message: "obrigatório" }]);
       }
       const mediaType = file.mimetype.split(";")[0]?.trim().toLowerCase() ?? "";
-      if (!ALLOWED.has(mediaType)) {
+      if (!ALLOWED_MEDIA_TYPES.has(mediaType)) {
         file.file.resume();
         return reply.code(415).send({ error: "tipo_nao_permitido" });
       }

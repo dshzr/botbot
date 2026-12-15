@@ -15,10 +15,24 @@ export type IngestInput = {
   text: string;
   mediaId?: string | null;
   receivedAt: Date;
+  /**
+   * Motivo para deixar a conversa com a equipe sem turno do bot e sem aviso automático ao contato
+   * (WhatsApp: mensagem atrasada, contato fora do público). A conversa nova nasce `humano`; a do
+   * bot passa para `humano`. Quem chama cancela o turno pendente se `handedOff`.
+   */
+  handoff?: string | null;
 };
 
-/** `messageId`: a mensagem gravada agora ou, no reenvio, a que já existia. */
-export type IngestResult = { duplicate: boolean; conversationId: string; messageId: string };
+/**
+ * `messageId`: a mensagem gravada agora ou, no reenvio, a que já existia. `handedOff`: a conversa
+ * estava no bot e passou para humano agora (há turno pendente a cancelar).
+ */
+export type IngestResult = {
+  duplicate: boolean;
+  conversationId: string;
+  messageId: string;
+  handedOff?: boolean;
+};
 
 export class InboxUnavailableError extends Error {
   override name = "InboxUnavailableError";
@@ -61,8 +75,9 @@ export async function ingestInbound(deps: IngestDeps, input: IngestInput): Promi
         inboxId: inbox.id,
         contactId: contact.id,
         attendantId: inbox.attendantId,
-        // Caixa em modo humano: a conversa já nasce com a equipe.
-        state: inbox.mode === "humano" ? "humano" : "bot",
+        // Caixa em modo humano (ou contato que o bot não atende): já nasce com a equipe.
+        state: inbox.mode === "humano" || input.handoff ? "humano" : "bot",
+        ...(input.handoff ? { handoffReason: input.handoff } : {}),
         lastMessageFrom: "contact",
         lastActivityAt: input.receivedAt,
       });
@@ -92,13 +107,37 @@ export async function ingestInbound(deps: IngestDeps, input: IngestInput): Promi
   conversation =
     (await s.conversations.touch(conversation.id, "contact", input.receivedAt)) ?? conversation;
 
+  let handedOff = false;
+  if (input.handoff && conversation.state === "bot") {
+    const updated = await s.conversations.setState(conversation.id, "humano", {
+      handoffReason: input.handoff,
+      ifState: "bot",
+    });
+    if (updated) {
+      await s.conversations.update(updated.id, { unknownStreak: 0 });
+      conversation = updated;
+      handedOff = true;
+    } else {
+      conversation = (await s.conversations.get(conversation.id)) ?? conversation;
+    }
+  }
+
   await emit(deps, s.workspaceId, "message.created", {
     conversationId: conversation.id,
     message,
   });
+  if (handedOff) {
+    // O worker para um turno em andamento ao ver este evento (mesmo caminho do "assumir").
+    await emit(deps, s.workspaceId, "conversation.state", {
+      conversationId: conversation.id,
+      state: conversation.state,
+    });
+  }
   await emit(deps, s.workspaceId, "conversation.updated", { conversation, created });
 
-  if (conversation.state === "bot") {
+  if (input.handoff) {
+    // Atrasada ou fora do público: fica para a equipe, sem nenhuma mensagem automática.
+  } else if (conversation.state === "bot") {
     const delay = deps.timing?.groupingWindowMs ?? inbox.groupingWindowMs;
     await enqueueInbound(
       deps.queues.inbound,
@@ -108,5 +147,5 @@ export async function ingestInbound(deps: IngestDeps, input: IngestInput): Promi
   } else {
     await maybeSendOutOfHours(deps, s, inbox, conversation);
   }
-  return { duplicate: false, conversationId: conversation.id, messageId: message.id };
+  return { duplicate: false, conversationId: conversation.id, messageId: message.id, handedOff };
 }

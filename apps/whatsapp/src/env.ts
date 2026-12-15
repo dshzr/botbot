@@ -1,4 +1,8 @@
+import { isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -6,6 +10,11 @@ const EnvSchema = z.object({
   DATABASE_URL: z.url(),
   VALKEY_URL: z.string().min(1, "VALKEY_URL ausente"),
   BOTBOT_MASTER_KEY: z.string().min(1, "BOTBOT_MASTER_KEY ausente"),
+  /** Pasta dos anexos recebidos (a mesma da API); relativo vale a partir da raiz do repositório. */
+  FILES_DIR: z
+    .string()
+    .default("./.data/files")
+    .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
 });
 
 export type Env = z.output<typeof EnvSchema>;

@@ -14,6 +14,12 @@ export {
   type MasterKeys,
 } from "./crypto.ts";
 export {
+  type Audience,
+  type AudienceInput,
+  audienceAllows,
+  normalizeE164,
+} from "./inbox-rules/audience.ts";
+export {
   type BotSkipReason,
   type ConversationState,
   type InboxMode,

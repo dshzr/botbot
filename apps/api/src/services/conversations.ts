@@ -1,5 +1,6 @@
 import { closeConversation, emit, type IngestDeps, sendOutbound } from "@botbot/channels";
 import { type conversations, type messages, type Scoped, scoped } from "@botbot/db";
+import { kindOfMedia } from "@botbot/files";
 import {
   cancelPendingInbound,
   enqueueOutbound,
@@ -33,13 +34,6 @@ export type ActionResult<T> = { ok: true; value: T } | { ok: false; error: Actio
 
 const fail = <T>(error: ActionError): ActionResult<T> => ({ ok: false, error });
 const ok = <T>(value: T): ActionResult<T> => ({ ok: true, value });
-
-/** Tipo da mensagem pelo tipo do arquivo. */
-export function kindOfMedia(mediaType: string): "image" | "audio" | "document" {
-  if (mediaType.startsWith("image/")) return "image";
-  if (mediaType.startsWith("audio/")) return "audio";
-  return "document";
-}
 
 /**
  * Ações da equipe sobre as conversas (ruling R-AB). Toda mudança de estado é CAS no banco e

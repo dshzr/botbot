@@ -405,6 +405,76 @@ describe("comandos concorrentes na mesma caixa", () => {
   });
 });
 
+describe("mensagens e agenda do socket", () => {
+  function withHandlers() {
+    const calls: string[] = [];
+    let failNext = false;
+    const factory = fakeFactory();
+    const manager = new SessionManager({
+      db: t.db(),
+      keys,
+      valkey: { publish: async () => 1 } as never,
+      eventsChannel: "teste:events",
+      createSocket: factory.create,
+      log,
+      timers: fakeClock().timers,
+      onSocket: {
+        upsert: async (inboxId, ev) => {
+          if (failNext) {
+            failNext = false;
+            throw new Error("falhou");
+          }
+          calls.push(`upsert:${inboxId}:${ev.messages.map((m) => m.key.id).join(",")}`);
+        },
+        contacts: async (inboxId, contacts) => {
+          calls.push(`contacts:${inboxId}:${contacts.map((c) => c.id).join(",")}`);
+        },
+      },
+    });
+    return { calls, factory, manager, failOnce: () => (failNext = true) };
+  }
+
+  it("messages.upsert, contacts.upsert e contacts.update vão para os handlers, na ordem", async () => {
+    const { calls, factory, manager } = withHandlers();
+    const { inbox } = await makeWhatsappInbox(t.db());
+    await manager.start(inbox.id);
+    const socket = factory.last();
+    socket.emit("contacts.upsert", [{ id: "1@s.whatsapp.net", name: "A" }]);
+    socket.emit("messages.upsert", { type: "notify", messages: [{ key: { id: "M1" } }] });
+    socket.emit("contacts.update", [{ id: "2@s.whatsapp.net", name: "B" }]);
+    await manager.idle();
+    expect(calls).toEqual([
+      `contacts:${inbox.id}:1@s.whatsapp.net`,
+      `upsert:${inbox.id}:M1`,
+      `contacts:${inbox.id}:2@s.whatsapp.net`,
+    ]);
+  });
+
+  it("eventos de um socket antigo (depois de religar) são ignorados", async () => {
+    const { calls, factory, manager } = withHandlers();
+    const { inbox } = await makeWhatsappInbox(t.db());
+    await manager.start(inbox.id);
+    const old = factory.last();
+    await manager.stop(inbox.id);
+    await manager.start(inbox.id);
+    old.emit("messages.upsert", { type: "notify", messages: [{ key: { id: "VELHA" } }] });
+    factory.last().emit("messages.upsert", { type: "notify", messages: [{ key: { id: "NOVA" } }] });
+    await manager.idle();
+    expect(calls).toEqual([`upsert:${inbox.id}:NOVA`]);
+  });
+
+  it("erro no handler não trava os próximos eventos", async () => {
+    const { calls, factory, manager, failOnce } = withHandlers();
+    const { inbox } = await makeWhatsappInbox(t.db());
+    await manager.start(inbox.id);
+    failOnce();
+    factory.last().emit("messages.upsert", { type: "notify", messages: [{ key: { id: "A" } }] });
+    factory.last().emit("messages.upsert", { type: "notify", messages: [{ key: { id: "B" } }] });
+    await manager.idle();
+    expect(calls).toEqual([`upsert:${inbox.id}:B`]);
+  });
+});
+
 describe("config da caixa", () => {
   it("PATCH do config preserva status, número, nome e motivo escritos pelo serviço", async () => {
     const { workspaceId, inbox } = await makeWhatsappInbox(t.db());

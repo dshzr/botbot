@@ -139,12 +139,18 @@ importers:
 
   apps/whatsapp:
     dependencies:
+      '@botbot/channels':
+        specifier: workspace:*
+        version: link:../../packages/channels
       '@botbot/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@botbot/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@botbot/files':
+        specifier: workspace:*
+        version: link:../../packages/files
       '@botbot/queue':
         specifier: workspace:*
         version: link:../../packages/queue

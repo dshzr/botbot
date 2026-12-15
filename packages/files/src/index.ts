@@ -47,3 +47,12 @@ export function createDiskStore(dir: string): FileStore {
     },
   };
 }
+
+export {
+  ALLOWED_MEDIA_TYPES,
+  baseMediaType,
+  isAllowedMediaType,
+  kindOfMedia,
+  MAX_MEDIA_BYTES,
+  magicMatches,
+} from "./media-rules.ts";

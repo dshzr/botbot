@@ -13,8 +13,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@botbot/channels": "workspace:*",
     "@botbot/core": "workspace:*",
     "@botbot/db": "workspace:*",
+    "@botbot/files": "workspace:*",
     "@botbot/queue": "workspace:*",
     "baileys": "7.2.1",
     "ioredis": "5.11.1",

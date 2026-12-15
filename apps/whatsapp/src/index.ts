@@ -1,13 +1,19 @@
 import { loadMasterKeys } from "@botbot/core";
 import { createDb } from "@botbot/db";
+import { createDiskStore } from "@botbot/files";
 import {
+  closePipelineQueues,
+  createPipelineQueues,
   createValkey,
   eventsChannel,
   subscribeWhatsappCommands,
   whatsappCommandsChannel,
 } from "@botbot/queue";
+import { downloadMediaMessage } from "baileys";
+import { handleContacts } from "./address-book.ts";
 import { handleCommand, resumeSessions } from "./commands.ts";
 import { loadEnv } from "./env.ts";
+import { handleUpsert, type InboundDeps } from "./inbound.ts";
 import { createLogger } from "./logger.ts";
 import { SessionManager } from "./session-manager.ts";
 import { createBaileysSocket } from "./socket-factory.ts";
@@ -21,6 +27,20 @@ const keys = loadMasterKeys(process.env);
 const valkey = createValkey(env.VALKEY_URL);
 valkey.on("error", (err) => log.error({ errorType: err.name }, "erro na conexão do Valkey"));
 
+const queues = createPipelineQueues(env.VALKEY_URL);
+const inbound: InboundDeps = {
+  db,
+  keys,
+  valkey,
+  eventsChannel: eventsChannel(),
+  log,
+  now: () => new Date(),
+  queues,
+  files: createDiskStore(env.FILES_DIR),
+  downloadMedia: async (message) =>
+    new Uint8Array(await downloadMediaMessage(message, "buffer", {})),
+};
+
 const manager = new SessionManager({
   db,
   keys,
@@ -28,6 +48,10 @@ const manager = new SessionManager({
   eventsChannel: eventsChannel(),
   createSocket: createBaileysSocket,
   log,
+  onSocket: {
+    upsert: (inboxId, event) => handleUpsert(inbound, inboxId, event),
+    contacts: (inboxId, contacts) => handleContacts({ db, keys }, inboxId, contacts),
+  },
 });
 
 const commands = await subscribeWhatsappCommands(
@@ -47,6 +71,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     try {
       await commands.close();
       await manager.closeAll();
+      await closePipelineQueues(queues);
       await valkey.quit();
       await db.close();
       process.exit(0);

@@ -8,7 +8,7 @@ import {
   type WhatsappStatus,
 } from "@botbot/db";
 import { type EventType, publishEvent } from "@botbot/queue";
-import type { ConnectionState } from "baileys";
+import type { BaileysEventMap, ConnectionState, Contact } from "baileys";
 import type { Redis } from "ioredis";
 import type { Logger } from "pino";
 import { type PostgresAuthState, usePostgresAuthState } from "./auth-state.ts";
@@ -51,6 +51,13 @@ export type SessionManagerDeps = {
   log: Logger;
   /** Relógio injetável (os testes usam um falso). */
   timers?: Timers;
+  /** Mensagens recebidas e agenda do celular (fora disso, o socket só cuida da conexão). */
+  onSocket?: SocketHandlers;
+};
+
+export type SocketHandlers = {
+  upsert(inboxId: string, event: BaileysEventMap["messages.upsert"]): Promise<void>;
+  contacts(inboxId: string, contacts: Partial<Contact>[]): Promise<void>;
 };
 
 type Inbox = typeof inboxes.$inferSelect;
@@ -274,6 +281,24 @@ export class SessionManager {
       if (generation !== session.generation) return;
       this.enqueue(session, () => this.onUpdate(session, generation, socket, update));
     });
+    const handlers = this.deps.onSocket;
+    if (!handlers) return;
+    // Na mesma fila dos eventos de conexão: um de cada vez, na ordem, e só do socket atual.
+    const forward = (work: () => Promise<void>) => {
+      if (generation !== session.generation) return;
+      this.enqueue(session, async () => {
+        if (this.isCurrent(session, generation)) await work();
+      });
+    };
+    socket.ev.on("messages.upsert", (event) =>
+      forward(() => handlers.upsert(session.inboxId, event)),
+    );
+    socket.ev.on("contacts.upsert", (contacts) =>
+      forward(() => handlers.contacts(session.inboxId, contacts)),
+    );
+    socket.ev.on("contacts.update", (contacts) =>
+      forward(() => handlers.contacts(session.inboxId, contacts)),
+    );
   }
 
   private enqueue(session: Session, work: () => Promise<void>): void {

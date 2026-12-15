@@ -639,3 +639,52 @@ describe("isolamento entre workspaces em todos os repositórios", () => {
     expect(await wa.media.get(media.id)).toMatchObject({ sizeBytes: 10 });
   });
 });
+
+describe("mensagens: id externo gravado antes do envio", () => {
+  it("setExternalId grava o id; findByExternalId acha; repetido ou de outro workspace → null", async () => {
+    const { db, a, b } = await twoWorkspaces();
+    const ws = scoped(db, a.id);
+    const { inbox, conversation } = await seed(ws);
+    const one = await ws.messages.insertOutbound({
+      conversationId: conversation.id,
+      inboxId: inbox.id,
+      author: "bot",
+      kind: "text",
+      text: "um",
+    });
+    const two = await ws.messages.insertOutbound({
+      conversationId: conversation.id,
+      inboxId: inbox.id,
+      author: "bot",
+      kind: "text",
+      text: "dois",
+    });
+    expect(await ws.messages.setExternalId(one.id, "WA-1")).toMatchObject({ externalId: "WA-1" });
+    expect((await ws.messages.findByExternalId(inbox.id, "WA-1"))?.id).toBe(one.id);
+    expect(await ws.messages.setExternalId(two.id, "WA-1")).toBeNull();
+    expect(await scoped(db, b.id).messages.setExternalId(two.id, "WA-2")).toBeNull();
+    expect(await ws.messages.findByExternalId(inbox.id, "WA-2")).toBeNull();
+  });
+});
+
+describe("contatos: LID que ganha número", () => {
+  it("rekey troca o id externo do mesmo contato; se o do número já existe, devolve esse", async () => {
+    const { db, a, b } = await twoWorkspaces();
+    const ws = scoped(db, a.id);
+    const { inbox, contact } = await seed(ws, "123@lid");
+    const moved = await ws.contacts.rekey(inbox.id, "123@lid", "+5511900000001", {
+      phone: "+5511900000001",
+    });
+    expect(moved).toMatchObject({ id: contact.id, externalId: "+5511900000001" });
+    expect(moved?.phone).toBe("+5511900000001");
+
+    const other = await ws.contacts.upsertByExternalId(inbox.id, "456@lid", {});
+    const target = await ws.contacts.upsertByExternalId(inbox.id, "+5511900000002", {});
+    expect((await ws.contacts.rekey(inbox.id, "456@lid", "+5511900000002"))?.id).toBe(target.id);
+    expect((await ws.contacts.findByExternalId(inbox.id, "456@lid"))?.id).toBe(other.id);
+
+    // Outro workspace não mexe no contato deste.
+    expect(await scoped(db, b.id).contacts.rekey(inbox.id, "+5511900000001", "x@lid")).toBeNull();
+    expect((await ws.contacts.get(contact.id))?.externalId).toBe("+5511900000001");
+  });
+});

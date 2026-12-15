@@ -92,7 +92,7 @@ export type ContactPatch = Partial<Pick<typeof contacts.$inferInsert, "name" | "
 export type NewConversation = Pick<
   typeof conversations.$inferInsert,
   "inboxId" | "contactId" | "attendantId" | "state" | "lastMessageFrom" | "lastActivityAt"
->;
+> & { handoffReason?: string | null };
 export type ConversationPatch = Partial<
   Pick<
     typeof conversations.$inferInsert,
@@ -1106,6 +1106,43 @@ export function scoped(db: DbExecutor, workspaceId: string) {
         if (!row) throw new Error("falha ao gravar contato");
         return row;
       },
+      /**
+       * Troca o id externo do contato (WhatsApp: o LID ganhou número). Se já existe contato com o
+       * id novo, nada muda e volta esse contato; senão o do id antigo é atualizado no lugar (a
+       * conversa e o histórico seguem com ele). `null` se não há nenhum dos dois.
+       */
+      rekey: async (
+        inboxId: string,
+        fromExternalId: string,
+        toExternalId: string,
+        data: { phone?: string | null } = {},
+      ) => {
+        const scope = (externalId: string) =>
+          and(
+            eq(contacts.inboxId, inboxId),
+            eq(contacts.externalId, externalId),
+            eq(contacts.workspaceId, workspaceId),
+          );
+        const [existing] = await db.select().from(contacts).where(scope(toExternalId));
+        if (existing) return existing;
+        try {
+          const [row] = await db
+            .update(contacts)
+            .set({
+              externalId: toExternalId,
+              ...(data.phone !== undefined ? { phone: data.phone } : {}),
+              updatedAt: new Date(),
+            })
+            .where(scope(fromExternalId))
+            .returning();
+          return row ?? null;
+        } catch (err) {
+          // Corrida: outra mensagem criou o contato do número no meio.
+          if (!isUniqueViolation(err)) throw err;
+          const [row] = await db.select().from(contacts).where(scope(toExternalId));
+          return row ?? null;
+        }
+      },
       /** Contato da caixa pelo id externo, sem criar (rotas públicas de leitura). */
       findByExternalId: async (inboxId: string, externalId: string) => {
         const [row] = await db
@@ -1286,6 +1323,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
             attendantId: input.attendantId ?? null,
             state: input.state,
             lastMessageFrom: input.lastMessageFrom,
+            handoffReason: input.handoffReason ?? null,
             lastActivityAt: input.lastActivityAt,
             workspaceId,
           })
@@ -1575,6 +1613,25 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           )
           .returning();
         return row ?? null;
+      },
+      /**
+       * Grava o id do canal numa mensagem já criada, sem mudar o status. O envio do WhatsApp
+       * (Task 3 do Plano 5) chama isto **antes** de mandar: o eco `fromMe` que volta do celular
+       * encontra o id por `findByExternalId` e não vira resposta humana. Devolve `null` se a
+       * mensagem não é deste workspace ou se o id já está em outra mensagem da caixa.
+       */
+      setExternalId: async (id: string, externalId: string) => {
+        try {
+          const [row] = await db
+            .update(messages)
+            .set({ externalId, updatedAt: new Date() })
+            .where(and(eq(messages.id, id), eq(messages.workspaceId, workspaceId)))
+            .returning();
+          return row ?? null;
+        } catch (err) {
+          if (isUniqueViolation(err)) return null;
+          throw err;
+        }
       },
       /**
        * A mídia está numa mensagem que o visitante pode ver (dele, ou saída já `enviada`) em

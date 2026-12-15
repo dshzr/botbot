@@ -9,3 +9,9 @@ export {
   ingestInbound,
 } from "./ingest.ts";
 export { hasSchedule, maybeSendOutOfHours, OUT_OF_HOURS_GAP_MS, sendOutbound } from "./outbox.ts";
+export {
+  ingestOwnerReply,
+  OWNER_REPLY_REASON,
+  type OwnerReplyInput,
+  type OwnerReplyResult,
+} from "./owner-reply.ts";
