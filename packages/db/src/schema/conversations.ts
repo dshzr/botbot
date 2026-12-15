@@ -28,11 +28,19 @@ export type MessageAuthor = (typeof MESSAGE_AUTHORS)[number];
 export const MESSAGE_KINDS = ["text", "image", "audio", "document"] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 /**
+ * `aguardando_limite`: o limite de envios por hora da caixa (WhatsApp) está cheio; a mensagem
+ * espera na fila e sai quando abrir vaga (não é descartada).
  * `cancelada`: barrada de propósito pelas regras de envio (conversa com humano, encerrada, limite
  * por hora…); `send_error` guarda o motivo e a tela não oferece "Tentar de novo". A coluna é `text`
  * sem CHECK: o valor novo não precisa de migration.
  */
-export const SEND_STATUSES = ["pendente", "enviada", "erro", "cancelada"] as const;
+export const SEND_STATUSES = [
+  "pendente",
+  "aguardando_limite",
+  "enviada",
+  "erro",
+  "cancelada",
+] as const;
 export type SendStatus = (typeof SEND_STATUSES)[number];
 
 /** Contato de uma caixa (visitante do widget, número do WhatsApp…), pelo id externo do canal. */

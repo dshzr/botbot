@@ -111,6 +111,25 @@ describe("SessionManager", () => {
     expect(await sessionRows(workspaceId, inbox.id)).toBeGreaterThan(0);
   });
 
+  it("connectedSocket: só devolve o socket com a conexão aberta, do workspace da caixa", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    expect(env.manager.connectedSocket(inbox.id)).toBeNull();
+    await env.manager.start(inbox.id);
+    env.factory.last().qr();
+    await env.manager.idle();
+    expect(env.manager.connectedSocket(inbox.id)).toBeNull();
+    env.factory.last().open("+5511999990009");
+    await env.manager.idle();
+    expect(env.manager.connectedSocket(inbox.id)).toEqual({
+      socket: env.factory.last(),
+      workspaceId,
+    });
+    env.factory.last().close(428);
+    await env.manager.idle();
+    expect(env.manager.connectedSocket(inbox.id)).toBeNull();
+    await env.manager.stop(inbox.id);
+  });
+
   it("queda comum → reconectando com esperas 1 s, 2 s, 5 s, 15 s, 60 s e depois 60 s", async () => {
     const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
     await env.manager.start(inbox.id);

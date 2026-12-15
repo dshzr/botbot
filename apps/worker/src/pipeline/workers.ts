@@ -42,10 +42,14 @@ export async function startPipelineWorkers(
     (job, token) => processInbound(deps, job, token),
     { ...base, concurrency: INBOUND_CONCURRENCY },
   );
-  const outbound = new Worker<OutboundJob>(OUTBOUND_QUEUE, (job) => processOutbound(deps, job), {
-    ...base,
-    concurrency: 1,
-  });
+  const outbound = new Worker<OutboundJob>(
+    OUTBOUND_QUEUE,
+    (job, token) => processOutbound(deps, job, token),
+    {
+      ...base,
+      concurrency: 1,
+    },
+  );
   const timers = new Worker<AutoReturnJob>(
     CONVERSATION_TIMERS_QUEUE,
     async (job) => {

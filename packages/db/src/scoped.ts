@@ -1618,13 +1618,18 @@ export function scoped(db: DbExecutor, workspaceId: string) {
        * Grava o id do canal numa mensagem já criada, sem mudar o status. O envio do WhatsApp
        * (Task 3 do Plano 5) chama isto **antes** de mandar: o eco `fromMe` que volta do celular
        * encontra o id por `findByExternalId` e não vira resposta humana. Devolve `null` se a
-       * mensagem não é deste workspace ou se o id já está em outra mensagem da caixa.
+       * mensagem não é deste workspace ou se o id já está em outra mensagem da caixa. Com `text`,
+       * troca também o texto (resposta dividida em partes: a mensagem fica com a primeira).
        */
-      setExternalId: async (id: string, externalId: string) => {
+      setExternalId: async (id: string, externalId: string, opts: { text?: string } = {}) => {
         try {
           const [row] = await db
             .update(messages)
-            .set({ externalId, updatedAt: new Date() })
+            .set({
+              externalId,
+              ...(opts.text !== undefined ? { text: opts.text } : {}),
+              updatedAt: new Date(),
+            })
             .where(and(eq(messages.id, id), eq(messages.workspaceId, workspaceId)))
             .returning();
           return row ?? null;

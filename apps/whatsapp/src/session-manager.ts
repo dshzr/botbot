@@ -231,6 +231,13 @@ export class SessionManager {
     }
   }
 
+  /** Socket da caixa, só se a conexão está aberta (`conectado`); senão `null`. */
+  connectedSocket(inboxId: string): { socket: WaSocket; workspaceId: string } | null {
+    const session = this.sessions.get(inboxId);
+    if (!session?.socket || session.status !== "conectado") return null;
+    return { socket: session.socket, workspaceId: session.workspaceId };
+  }
+
   /**
    * Encerra todos os sockets sem mexer no status gravado (desligar o serviço). Um start que ainda
    * está abrindo não cria socket depois disto.

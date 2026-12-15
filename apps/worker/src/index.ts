@@ -1,5 +1,10 @@
 import { createGuardedFetch, createProvider } from "@botbot/agent";
-import { defaultChannelRegistry, registerChannel, webChatChannel } from "@botbot/channels";
+import {
+  defaultChannelRegistry,
+  registerChannel,
+  webChatChannel,
+  whatsappChannel,
+} from "@botbot/channels";
 import { loadMasterKeys } from "@botbot/core";
 import { createDb } from "@botbot/db";
 import { createDiskStore } from "@botbot/files";
@@ -35,6 +40,9 @@ valkey.on("error", (err) => log.error({ errorType: err.name }, "erro na conexão
 // Widget e página pública: a resposta chega ao visitante pelo WebSocket (evento da mensagem).
 registerChannel(webChatChannel("widget"));
 registerChannel(webChatChannel("pagina_publica"));
+// WhatsApp: o worker planeja e conta o limite; quem envia é o serviço `whatsapp` (pelo Valkey).
+const whatsapp = whatsappChannel({ db, valkey, eventsChannel: eventsChannel(), log });
+registerChannel(whatsapp);
 
 const worker = startWorker(
   {
@@ -89,6 +97,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     // `close()` espera os jobs em andamento terminarem.
     try {
       await pipeline.close();
+      await whatsapp.close();
       await worker.close();
       await Promise.all([queue.close(), closePipelineQueues(pipelineQueues)]);
       await valkey.quit();

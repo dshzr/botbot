@@ -47,6 +47,14 @@ export {
   type ScheduleRange,
 } from "./inbox-rules/schedule.ts";
 export {
+  MAX_PART_CHARS,
+  MAX_TYPING_MS,
+  planSend,
+  type SendPlan,
+  typingBaseMs,
+  typingMsFor,
+} from "./send-plan.ts";
+export {
   isAllowedPublicOrigin,
   isVisitorToken,
   type PublicOriginInput,

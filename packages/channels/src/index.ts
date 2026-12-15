@@ -7,11 +7,24 @@ export {
   getChannel,
   registerChannel,
 } from "./registry.ts";
-export type {
-  Channel,
-  ChannelContact,
-  ChannelConversation,
-  ChannelInbox,
-  DeliverInput,
+export {
+  type Channel,
+  type ChannelContact,
+  type ChannelConversation,
+  ChannelDeliveryFailedError,
+  type ChannelInbox,
+  ChannelRateLimitedError,
+  DELIVERY_FAILED,
+  type DeliverInput,
 } from "./types.ts";
 export { webChatChannel } from "./web-chat.ts";
+export {
+  reserveSends,
+  SEND_RESPONSE_TIMEOUT_MS,
+  SEND_WINDOW_MS,
+  type WhatsappChannel,
+  type WhatsappChannelDeps,
+  waMessageId,
+  whatsappChannel,
+  whatsappSendsKey,
+} from "./whatsapp.ts";

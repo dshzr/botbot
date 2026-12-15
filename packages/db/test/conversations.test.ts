@@ -665,6 +665,26 @@ describe("mensagens: id externo gravado antes do envio", () => {
     expect(await scoped(db, b.id).messages.setExternalId(two.id, "WA-2")).toBeNull();
     expect(await ws.messages.findByExternalId(inbox.id, "WA-2")).toBeNull();
   });
+
+  it("setExternalId com texto: a resposta dividida fica só com a 1ª parte; outro workspace não muda", async () => {
+    const { db, a, b } = await twoWorkspaces();
+    const ws = scoped(db, a.id);
+    const { inbox, conversation } = await seed(ws);
+    const msg = await ws.messages.insertOutbound({
+      conversationId: conversation.id,
+      inboxId: inbox.id,
+      author: "bot",
+      kind: "text",
+      text: "parte um\n\nparte dois",
+    });
+    expect(await scoped(db, b.id).messages.setExternalId(msg.id, "WA-9", { text: "x" })).toBeNull();
+    expect(await ws.messages.setExternalId(msg.id, "WA-9", { text: "parte um" })).toMatchObject({
+      externalId: "WA-9",
+      text: "parte um",
+      sendStatus: "pendente",
+    });
+    expect((await ws.messages.get(msg.id))?.text).toBe("parte um");
+  });
 });
 
 describe("contatos: LID que ganha número", () => {

@@ -7,7 +7,9 @@ import {
   createValkey,
   eventsChannel,
   subscribeWhatsappCommands,
+  subscribeWhatsappSends,
   whatsappCommandsChannel,
+  whatsappSendChannel,
 } from "@botbot/queue";
 import { downloadMediaMessage } from "baileys";
 import { handleContacts } from "./address-book.ts";
@@ -15,11 +17,12 @@ import { handleCommand, resumeSessions } from "./commands.ts";
 import { loadEnv } from "./env.ts";
 import { handleUpsert, type InboundDeps } from "./inbound.ts";
 import { createLogger } from "./logger.ts";
+import { createOutboundSender } from "./outbound.ts";
 import { SessionManager } from "./session-manager.ts";
 import { createBaileysSocket } from "./socket-factory.ts";
 
 // Entrada do processo: mantém as sessões do WhatsApp (uma por caixa `whatsapp_qr`), escuta os
-// comandos da API pelo Valkey e religa as sessões gravadas no boot.
+// comandos da API e os pedidos de envio do worker pelo Valkey e religa as sessões gravadas no boot.
 const env = loadEnv();
 const log = createLogger(env);
 const db = createDb(env.DATABASE_URL);
@@ -28,6 +31,7 @@ const valkey = createValkey(env.VALKEY_URL);
 valkey.on("error", (err) => log.error({ errorType: err.name }, "erro na conexão do Valkey"));
 
 const queues = createPipelineQueues(env.VALKEY_URL);
+const files = createDiskStore(env.FILES_DIR);
 const inbound: InboundDeps = {
   db,
   keys,
@@ -36,7 +40,7 @@ const inbound: InboundDeps = {
   log,
   now: () => new Date(),
   queues,
-  files: createDiskStore(env.FILES_DIR),
+  files,
   downloadMedia: async (message) =>
     new Uint8Array(await downloadMediaMessage(message, "buffer", {})),
 };
@@ -63,6 +67,14 @@ const commands = await subscribeWhatsappCommands(
   (err) =>
     log.error({ errorType: err instanceof Error ? err.name : typeof err }, "erro num comando"),
 );
+// Respostas a enviar (o worker planeja; aqui sai com "digitando" e pausas).
+const sender = createOutboundSender({ db, valkey, files, log, sessions: manager });
+const sends = await subscribeWhatsappSends(
+  valkey,
+  (request) => sender.handle(request),
+  whatsappSendChannel(),
+  (err) => log.error({ errorType: err instanceof Error ? err.name : typeof err }, "erro num envio"),
+);
 const resumed = await resumeSessions({ db, manager, log });
 log.info({ resumed }, "serviço do whatsapp no ar");
 
@@ -70,6 +82,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     try {
       await commands.close();
+      await sends.close();
+      await sender.idle();
       await manager.closeAll();
       await closePipelineQueues(queues);
       await valkey.quit();

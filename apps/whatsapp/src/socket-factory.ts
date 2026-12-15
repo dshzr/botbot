@@ -1,10 +1,13 @@
 import {
+  type AnyMessageContent,
   type AuthenticationState,
   type BaileysEventMap,
   Browsers,
   type Contact,
   makeCacheableSignalKeyStore,
   makeWASocket,
+  type WAMessageKey,
+  type WAPresence,
 } from "baileys";
 import type { Logger } from "pino";
 
@@ -22,6 +25,14 @@ export type WaSocket = {
   /** Conta conectada (`id` é o JID `5511…:device@s.whatsapp.net`), depois de aberta. */
   user?: Contact | undefined;
   requestPairingCode(phoneNumber: string): Promise<string>;
+  /** `messageId`: o id gerado pelo Botbot (já gravado em `messages.external_id`). */
+  sendMessage(
+    jid: string,
+    content: AnyMessageContent,
+    options: { messageId: string },
+  ): Promise<unknown>;
+  sendPresenceUpdate(type: WAPresence, toJid?: string): Promise<void>;
+  readMessages(keys: WAMessageKey[]): Promise<void>;
   logout(msg?: string): Promise<void>;
   end(error: Error | undefined): void;
 };

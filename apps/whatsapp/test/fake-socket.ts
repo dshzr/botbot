@@ -1,5 +1,13 @@
 import { EventEmitter } from "node:events";
-import type { AuthenticationState, BaileysEventMap, ConnectionState, Contact } from "baileys";
+import type {
+  AnyMessageContent,
+  AuthenticationState,
+  BaileysEventMap,
+  ConnectionState,
+  Contact,
+  WAMessageKey,
+  WAPresence,
+} from "baileys";
 import type { CreateSocket, WaSocket } from "../src/socket-factory.ts";
 
 /** Erro como o Baileys põe em `lastDisconnect.error` (um `Boom` com `output.statusCode`). */
@@ -31,6 +39,29 @@ export class FakeSocket implements WaSocket {
   async requestPairingCode(phone: string): Promise<string> {
     this.pairingRequests.push(phone);
     return "ABCD1234";
+  }
+  /** Mensagens enviadas, na ordem. */
+  sent: { jid: string; content: AnyMessageContent; messageId: string }[] = [];
+  /** Tudo o que o envio fez, na ordem: `read:<ids>`, `composing`, `send:<id>`, `paused`. */
+  actions: string[] = [];
+  /** Faz o envio falhar (devolve `true` para a mensagem que deve falhar). */
+  failSend: ((messageId: string) => boolean) | null = null;
+
+  async sendMessage(
+    jid: string,
+    content: AnyMessageContent,
+    options: { messageId: string },
+  ): Promise<unknown> {
+    if (this.failSend?.(options.messageId)) throw new Error("falha no envio");
+    this.sent.push({ jid, content, messageId: options.messageId });
+    this.actions.push(`send:${options.messageId}`);
+    return { key: { id: options.messageId } };
+  }
+  async sendPresenceUpdate(type: WAPresence, toJid?: string): Promise<void> {
+    this.actions.push(`${type}${toJid ? `@${toJid}` : ""}`);
+  }
+  async readMessages(keys: WAMessageKey[]): Promise<void> {
+    this.actions.push(`read:${keys.map((k) => k.id).join(",")}`);
   }
   async logout(): Promise<void> {
     this.loggedOut = true;
