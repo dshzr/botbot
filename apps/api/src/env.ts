@@ -13,6 +13,11 @@ const EnvSchema = z
     BOTBOT_MASTER_KEY: z.string().min(1, "BOTBOT_MASTER_KEY ausente"),
     API_URL: z.url(),
     WEB_URL: z.url(),
+    /**
+     * Endereço público da API para o trecho do widget (`<script src=".../api/public/widget.js">`).
+     * Vazio: em produção o `WEB_URL` (o proxy manda `/api/*` para a API), fora dela o `API_URL`.
+     */
+    PUBLIC_API_URL: z.url().optional(),
     /** Exigido no `POST /api/setup` (header `x-setup-token`). Obrigatório em produção. */
     SETUP_TOKEN: z.string().min(16, "SETUP_TOKEN: use ao menos 16 caracteres").optional(),
     /**

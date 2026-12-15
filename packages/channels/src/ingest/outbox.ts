@@ -20,9 +20,12 @@ export async function sendOutbound(
   s: Scoped,
   conversation: Pick<Conversation, "id" | "inboxId">,
   input: {
-    author: "bot" | "system";
+    author: "bot" | "human" | "system";
     text: string;
     agentRunId?: string | null;
+    /** Anexo (resposta da equipe com mídia); o tipo vem junto. */
+    mediaId?: string | null;
+    kind?: "text" | "image" | "audio" | "document";
     withHandoff?: boolean;
     withClose?: boolean;
   },
@@ -33,8 +36,11 @@ export async function sendOutbound(
     author: input.author,
     text: input.text,
     agentRunId: input.agentRunId ?? null,
+    ...(input.mediaId ? { mediaId: input.mediaId, kind: input.kind ?? "document" } : {}),
   });
-  if (input.author === "bot") await s.conversations.touch(conversation.id, "bot", deps.now());
+  if (input.author !== "system") {
+    await s.conversations.touch(conversation.id, input.author, deps.now());
+  }
   await emit(deps, s.workspaceId, "message.created", { conversationId: conversation.id, message });
   await enqueueOutbound(
     deps.queues.outbound,

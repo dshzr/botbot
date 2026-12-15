@@ -112,6 +112,7 @@ export {
   type AutoReturnJob,
   AutoReturnJobSchema,
   CONVERSATION_TIMERS_QUEUE,
+  cancelPendingInbound,
   closePipelineQueues,
   createPipelineQueues,
   enqueueInbound,

@@ -11,6 +11,7 @@ import {
   isNull,
   lt,
   ne,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -90,17 +91,27 @@ export type ConversationPatch = Partial<
     "attendantId" | "unknownStreak" | "outOfHoursSentAt" | "handoffReason"
   >
 >;
-export const CONVERSATION_FILTERS = ["para_responder", "com_bot", "todas", "encerradas"] as const;
+/**
+ * Filtros da tela de Conversas (ruling R-AA): `abertas` (padrão: `bot` e `humano`), só `bot`, só
+ * `humano`, `encerradas` ou `todas`.
+ */
+export const CONVERSATION_FILTERS = ["abertas", "bot", "humano", "encerradas", "todas"] as const;
 export type ConversationFilter = (typeof CONVERSATION_FILTERS)[number];
+/** Posição na lista (keyset): `last_activity_at` exato (texto do banco) e o id. */
+export type ConversationCursor = { at: string; id: string };
 export type ConversationFilters = {
-  /** Padrão `todas` (não encerradas). */
+  /** Padrão `abertas`. */
   filter?: ConversationFilter;
-  /** Nome ou telefone do contato, ou texto de alguma mensagem. */
+  /** Nome ou telefone do contato, ou texto da última mensagem. */
   q?: string;
   inboxId?: string;
-  /** Padrão 50, no máximo 200. */
+  /** Continua depois deste item (ordem: `last_activity_at` desc, id desc). */
+  cursor?: ConversationCursor;
+  /** Padrão 30, no máximo 200. */
   limit?: number;
 };
+/** Última mensagem da conversa, para a lista. */
+export type LastMessage = { text: string; direction: "in" | "out"; createdAt: Date };
 
 type MessageInsert = typeof messages.$inferInsert;
 /** Mensagem recebida do canal: `direction = in`; `author` padrão `contact`. */
@@ -134,7 +145,7 @@ export class DuplicateShortcutError extends Error {
 }
 
 /** Violação de índice único (o driver pode vir embrulhado num `DrizzleQueryError`). */
-function isUniqueViolation(err: unknown): boolean {
+export function isUniqueViolation(err: unknown): boolean {
   const code = (e: unknown) => (e as { code?: unknown } | null)?.code;
   return code(err) === "23505" || code((err as { cause?: unknown } | null)?.cause) === "23505";
 }
@@ -964,6 +975,8 @@ export function scoped(db: DbExecutor, workspaceId: string) {
       insert: async (input: NewInbox) => {
         await assertAttendant(input.attendantId);
         const { publicKey: _k, ...rest } = sanitize(input) as NewInbox & { publicKey?: unknown };
+        // Modo humano não tem atendente (R-X).
+        if (rest.mode === "humano") rest.attendantId = null;
         const [row] = await db
           .insert(inboxes)
           .values({ ...rest, workspaceId })
@@ -981,12 +994,48 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           publicKey?: unknown;
           channel?: unknown;
         };
+        // Modo humano não tem atendente (R-X).
+        if (rest.mode === "humano") rest.attendantId = null;
         const [row] = await db
           .update(inboxes)
           .set({ ...rest, updatedAt: new Date() })
           .where(and(eq(inboxes.id, id), eq(inboxes.workspaceId, workspaceId)))
           .returning();
         return row ?? null;
+      },
+    },
+
+    /** Caixas apontadas para um atendente (`inboxes.attendant_id`, a fonte da verdade). */
+    attendantInboxes: {
+      list: (attendantId: string) =>
+        db
+          .select()
+          .from(inboxes)
+          .where(and(eq(inboxes.workspaceId, workspaceId), eq(inboxes.attendantId, attendantId)))
+          .orderBy(desc(inboxes.createdAt), desc(inboxes.id)),
+      /**
+       * Lista exata: as caixas de `inboxIds` passam a apontar para o atendente (mesmo que antes
+       * apontassem para outro) e as que apontavam para ele e ficaram de fora ficam sem atendente.
+       * Quem chama confere as caixas e roda numa transação.
+       */
+      set: async (attendantId: string, inboxIds: string[]) => {
+        await assertAttendant(attendantId);
+        const now = new Date();
+        await db
+          .update(inboxes)
+          .set({ attendantId: null, updatedAt: now })
+          .where(
+            and(
+              eq(inboxes.workspaceId, workspaceId),
+              eq(inboxes.attendantId, attendantId),
+              inboxIds.length > 0 ? notInArray(inboxes.id, inboxIds) : undefined,
+            ),
+          );
+        if (inboxIds.length === 0) return;
+        await db
+          .update(inboxes)
+          .set({ attendantId, updatedAt: now })
+          .where(and(eq(inboxes.workspaceId, workspaceId), inArray(inboxes.id, inboxIds)));
       },
     },
 
@@ -1059,22 +1108,26 @@ export function scoped(db: DbExecutor, workspaceId: string) {
 
     conversations: {
       /**
-       * Lista para a tela de Conversas, com o contato junto, por última atividade. Filtros:
-       * `para_responder` (com humano e a última mensagem é do contato), `com_bot`, `todas` (não
-       * encerradas) e `encerradas`; `q` busca no nome, no telefone e no texto das mensagens.
+       * Lista da tela de Conversas, com contato, caixa e última mensagem, por última atividade
+       * (keyset: `cursor` continua depois do item). `q` busca no nome e no telefone do contato e
+       * no texto da última mensagem, com `%`, `_` e `\\` escapados.
        */
       list: async (filters: ConversationFilters = {}) => {
-        const filter = filters.filter ?? "todas";
         const byFilter: Record<ConversationFilter, SQL | undefined> = {
-          para_responder: and(
-            eq(conversations.state, "humano"),
-            eq(conversations.lastMessageFrom, "contact"),
-          ),
-          com_bot: eq(conversations.state, "bot"),
-          todas: ne(conversations.state, "encerrada"),
+          abertas: ne(conversations.state, "encerrada"),
+          bot: eq(conversations.state, "bot"),
+          humano: eq(conversations.state, "humano"),
           encerradas: eq(conversations.state, "encerrada"),
+          todas: undefined,
         };
+        const lastOf = (column: SQL) => sql`(
+          select ${column} from ${messages} m
+          where m.conversation_id = ${conversations.id} and m.workspace_id = ${workspaceId}
+          order by m.created_at desc, m.id desc
+          limit 1
+        )`;
         const pattern = likePattern(filters.q);
+        const { cursor } = filters;
         const rows = await db
           .select({
             conversation: conversations,
@@ -1084,34 +1137,71 @@ export function scoped(db: DbExecutor, workspaceId: string) {
               name: contacts.name,
               phone: contacts.phone,
             },
+            inbox: { id: inboxes.id, name: inboxes.name, channel: inboxes.channel },
+            lastMessage: sql<{
+              text: string;
+              direction: "in" | "out";
+              createdAt: string;
+            } | null>`${lastOf(
+              sql`json_build_object('text', m.text, 'direction', m.direction, 'createdAt', m.created_at)`,
+            )}`,
+            cursorAt: sql<string>`${conversations.lastActivityAt}::text`,
           })
           .from(conversations)
           .innerJoin(
             contacts,
             and(eq(contacts.id, conversations.contactId), eq(contacts.workspaceId, workspaceId)),
           )
+          .innerJoin(
+            inboxes,
+            and(eq(inboxes.id, conversations.inboxId), eq(inboxes.workspaceId, workspaceId)),
+          )
           .where(
             and(
               eq(conversations.workspaceId, workspaceId),
-              byFilter[filter],
+              byFilter[filters.filter ?? "abertas"],
               filters.inboxId ? eq(conversations.inboxId, filters.inboxId) : undefined,
               pattern
                 ? or(
                     ilike(contacts.name, pattern),
                     ilike(contacts.phone, pattern),
-                    sql`exists (
-                      select 1 from ${messages} m
-                      where m.conversation_id = ${conversations.id}
-                        and m.workspace_id = ${workspaceId}
-                        and m.text ilike ${pattern}
-                    )`,
+                    sql`${lastOf(sql`m.text`)} ilike ${pattern}`,
                   )
+                : undefined,
+              cursor
+                ? sql`(${conversations.lastActivityAt}, ${conversations.id}) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)`
                 : undefined,
             ),
           )
           .orderBy(desc(conversations.lastActivityAt), desc(conversations.id))
-          .limit(clampLimit(filters.limit, 50));
-        return rows.map((r) => ({ ...r.conversation, contact: r.contact }));
+          .limit(clampLimit(filters.limit, 30));
+        return rows.map((r) => ({
+          ...r.conversation,
+          contact: r.contact,
+          inbox: r.inbox,
+          lastMessage: r.lastMessage
+            ? {
+                text: r.lastMessage.text,
+                direction: r.lastMessage.direction,
+                createdAt: new Date(r.lastMessage.createdAt),
+              }
+            : null,
+          cursor: { at: r.cursorAt, id: r.conversation.id } satisfies ConversationCursor,
+        }));
+      },
+      /** Ids das conversas abertas da caixa (encerrar a caixa encerra todas). */
+      openIdsFor: async (inboxId: string) => {
+        const rows = await db
+          .select({ id: conversations.id })
+          .from(conversations)
+          .where(
+            and(
+              eq(conversations.workspaceId, workspaceId),
+              eq(conversations.inboxId, inboxId),
+              ne(conversations.state, "encerrada"),
+            ),
+          );
+        return rows.map((r) => r.id);
       },
       get: async (id: string) => {
         const [row] = await db
@@ -1430,7 +1520,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
       setSendStatus: async (
         id: string,
         status: SendStatus,
-        opts: { error?: string | null; externalId?: string | null } = {},
+        opts: { error?: string | null; externalId?: string | null; ifStatus?: SendStatus } = {},
       ) => {
         const [row] = await db
           .update(messages)
@@ -1440,13 +1530,56 @@ export function scoped(db: DbExecutor, workspaceId: string) {
             ...(opts.externalId !== undefined ? { externalId: opts.externalId } : {}),
             updatedAt: new Date(),
           })
-          .where(and(eq(messages.id, id), eq(messages.workspaceId, workspaceId)))
+          .where(
+            and(
+              eq(messages.id, id),
+              eq(messages.workspaceId, workspaceId),
+              // `ifStatus`: só muda se ainda estiver nesse status (null = mudou antes).
+              opts.ifStatus ? eq(messages.sendStatus, opts.ifStatus) : undefined,
+            ),
+          )
           .returning();
         return row ?? null;
+      },
+      /**
+       * A mídia está numa mensagem que o visitante pode ver (dele, ou saída já `enviada`) em
+       * alguma conversa do contato (R-AD).
+       */
+      mediaVisibleToContact: async (contactId: string, mediaId: string) => {
+        const [row] = await db
+          .select({ id: messages.id })
+          .from(messages)
+          .innerJoin(
+            conversations,
+            and(
+              eq(conversations.id, messages.conversationId),
+              eq(conversations.workspaceId, workspaceId),
+            ),
+          )
+          .where(
+            and(
+              eq(messages.workspaceId, workspaceId),
+              eq(messages.mediaId, mediaId),
+              eq(conversations.contactId, contactId),
+              or(
+                eq(messages.direction, "in"),
+                and(eq(messages.direction, "out"), eq(messages.sendStatus, "enviada")),
+              ),
+            ),
+          )
+          .limit(1);
+        return row !== undefined;
       },
     },
 
     quickReplies: {
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(quickReplies)
+          .where(and(eq(quickReplies.id, id), eq(quickReplies.workspaceId, workspaceId)));
+        return row ?? null;
+      },
       list: () =>
         db
           .select()
@@ -1496,6 +1629,13 @@ export function scoped(db: DbExecutor, workspaceId: string) {
     },
 
     runs: {
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(agentRuns)
+          .where(and(eq(agentRuns.id, id), eq(agentRuns.workspaceId, workspaceId)));
+        return row ?? null;
+      },
       insert: async (input: NewRun) => {
         const [version] = await db
           .select({ attendantId: attendantVersions.attendantId })

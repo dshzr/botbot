@@ -77,6 +77,7 @@ export function useTestServer(
       | "createProvider"
       | "realtime"
       | "publicChat"
+      | "pipeline"
     >
   > = {},
 ) {

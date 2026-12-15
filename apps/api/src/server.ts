@@ -1,7 +1,6 @@
 import type { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { createProvider as defaultCreateProvider, fakeAgentProvider } from "@botbot/agent";
-import type { IngestDeps } from "@botbot/channels";
 import type { MasterKeys } from "@botbot/core";
 import type { Db } from "@botbot/db";
 import type { FileStore } from "@botbot/files";
@@ -28,17 +27,22 @@ import { sessionPlugin } from "./plugins/session.ts";
 import { createHub, type Hub } from "./realtime/hub.ts";
 import { attendantRoutes } from "./routes/attendants.ts";
 import { authRoutes } from "./routes/auth.ts";
+import { conversationRoutes } from "./routes/conversations.ts";
 import { embeddingRoutes } from "./routes/embedding.ts";
 import { faqRoutes } from "./routes/faqs.ts";
+import { inboxRoutes } from "./routes/inboxes.ts";
 import { knowledgeSourceRoutes } from "./routes/knowledge-sources.ts";
 import { meRoutes } from "./routes/me.ts";
+import { mediaRoutes } from "./routes/media.ts";
 import { playgroundRoutes } from "./routes/playground.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { publicChatRoutes } from "./routes/public-chat.ts";
+import { quickReplyRoutes } from "./routes/quick-replies.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { subscriptionRoutes } from "./routes/subscriptions.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
 import { wsRoutes } from "./routes/ws.ts";
+import type { ApiPipelineDeps, ApiQueues } from "./services/conversations.ts";
 import type { Enqueue, UrlLookup } from "./services/knowledge.ts";
 import {
   createSubscriptionManager,
@@ -91,16 +95,22 @@ export type ServerDeps = {
    * ou `VALKEY_URL` aberta no primeiro uso) para os limites e os eventos.
    */
   publicChat?: {
-    /** Filas do atendimento (padrão: as do worker, em `VALKEY_URL`, abertas no primeiro uso). */
-    queues?: IngestDeps["queues"];
     /** Prefixo das chaves dos limites (padrão `botbot`). */
     limitsPrefix?: string;
     /** Troca os limites (testes). */
     limits?: Omit<VisitorLimitsOptions, "valkey" | "prefix">;
-    /** Troca a janela de agrupamento de todas as caixas (testes). */
-    groupingWindowMs?: number;
     /** Pasta do `widget.js`/`page.js` (padrão: `apps/widget/dist`). */
     scriptsDir?: string;
+  };
+  /**
+   * Atendimento (mensagens do widget, ações das conversas). Usa a conexão do Valkey do tempo real
+   * e o mesmo canal de eventos.
+   */
+  pipeline?: {
+    /** Filas do atendimento (padrão: as do worker, em `VALKEY_URL`, abertas no primeiro uso). */
+    queues?: ApiQueues;
+    /** Troca a janela de agrupamento de todas as caixas (testes). */
+    groupingWindowMs?: number;
   };
 };
 
@@ -239,17 +249,41 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   // Antes do `preClose` do @fastify/websocket (que fecha o resto sem código): os sockets do hub
   // saem com 1001, depois a inscrição e o timer.
   const pc = deps.publicChat ?? {};
+  const pl = deps.pipeline ?? {};
   let ownQueues: PipelineQueues | null = null;
   let limits: ReturnType<typeof createVisitorLimits> | null = null;
-  let ingestDeps: IngestDeps | null = null;
+  let pipelineDeps: ApiPipelineDeps | null = null;
   app.addHook("preClose", async () => {
     await hub.close();
     if (ownQueues) await closePipelineQueues(ownQueues).catch(() => {});
     if (ownValkey) await ownValkey.quit().catch(() => ownValkey?.disconnect());
   });
+  /** Banco, Valkey, filas e canal do atendimento, abertos no primeiro uso. */
+  const pipeline = (): ApiPipelineDeps => {
+    if (!pipelineDeps) {
+      let queues = pl.queues;
+      if (!queues) {
+        ownQueues = createPipelineQueues(env.VALKEY_URL);
+        queues = ownQueues;
+      }
+      pipelineDeps = {
+        db,
+        valkey: commandValkey(),
+        queues,
+        eventsChannel: rt.eventsChannel ?? eventsChannel(),
+        log: app.log,
+        now: () => new Date(),
+        ...(pl.groupingWindowMs !== undefined
+          ? { timing: { groupingWindowMs: pl.groupingWindowMs } }
+          : {}),
+      };
+    }
+    return pipelineDeps;
+  };
   app.register(publicChatRoutes, {
     db,
     webUrl: env.WEB_URL,
+    files: deps.files,
     scriptsDir: pc.scriptsDir ?? DEFAULT_SCRIPTS_DIR,
     limits: () => {
       limits ??= createVisitorLimits({
@@ -259,28 +293,14 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       });
       return limits;
     },
-    ingestDeps: () => {
-      if (!ingestDeps) {
-        let queues = pc.queues;
-        if (!queues) {
-          ownQueues = createPipelineQueues(env.VALKEY_URL);
-          queues = ownQueues;
-        }
-        ingestDeps = {
-          db,
-          valkey: commandValkey(),
-          queues,
-          eventsChannel: rt.eventsChannel ?? eventsChannel(),
-          log: app.log,
-          now: () => new Date(),
-          ...(pc.groupingWindowMs !== undefined
-            ? { timing: { groupingWindowMs: pc.groupingWindowMs } }
-            : {}),
-        };
-      }
-      return ingestDeps;
-    },
+    ingestDeps: pipeline,
   });
+  const publicApiUrl =
+    env.PUBLIC_API_URL ?? (env.NODE_ENV === "production" ? env.WEB_URL : env.API_URL);
+  app.register(inboxRoutes, { db, pipeline, publicApiUrl });
+  app.register(conversationRoutes, { db, pipeline });
+  app.register(quickReplyRoutes, { db });
+  app.register(mediaRoutes, { db, files: deps.files });
   app.register(wsRoutes, {
     db,
     hub,

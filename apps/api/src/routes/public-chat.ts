@@ -4,10 +4,13 @@ import { join } from "node:path";
 import { InboxUnavailableError, type IngestDeps, ingestInbound } from "@botbot/channels";
 import { isAllowedPublicOrigin, isVisitorToken, visitorExternalId } from "@botbot/core";
 import { type Db, getByPublicKey, getBySlug, type PublicInbox, scoped } from "@botbot/db";
+import type { FileStore } from "@botbot/files";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { toVisitorMessage } from "../realtime/hub.ts";
 import type { VisitorLimits } from "../services/visitor-limits.ts";
+import { UUID } from "./common.ts";
+import { sendMedia } from "./media.ts";
 
 export type PublicChatOptions = {
   db: Db;
@@ -17,6 +20,8 @@ export type PublicChatOptions = {
   ingestDeps: () => IngestDeps;
   /** Pasta com `widget.js` e `page.js` (build do `@botbot/widget`). */
   scriptsDir: string;
+  /** Arquivos de mídia (anexos das mensagens enviadas ao visitante). */
+  files: FileStore;
 };
 
 const TOO_MANY = { error: "muitas_mensagens", message: "Muitas mensagens, espere um pouco" };
@@ -52,6 +57,8 @@ function headerToken(request: FastifyRequest): string | null {
  * - `POST /api/public/chat/:publicKey/messages` `{ text, website, clientId? }` → 201
  *   `{ messageId, conversationId }`
  * - `GET /api/public/chat/:publicKey/messages?after=<ISO>` → `{ messages }`
+ * - `GET /api/public/chat/:publicKey/media/:id` → o arquivo (R-AD): só anexo de mensagem enviada
+ *   numa conversa do próprio visitante; qualquer outro caso → 404
  * - `GET /api/public/page/:slug` → `{ publicKey, title, description, color }`
  * - `GET /widget.js` e `GET /page.js` (também em `/api/public/`)
  *
@@ -212,6 +219,27 @@ export const publicChatRoutes: FastifyPluginAsync<PublicChatOptions> = async (ap
       return {
         messages: rows.map((m) => toVisitorMessage({ ...m, createdAt: m.createdAt.toISOString() })),
       };
+    },
+  );
+
+  app.get<{ Params: KeyParams & { id: string } }>(
+    "/api/public/chat/:publicKey/media/:id",
+    { config: chatConfig },
+    async (request, reply) => {
+      const inbox = await inboxFor(request, reply);
+      if (!inbox) return reply;
+      const token = headerToken(request);
+      if (!token) return reply.code(401).send({ error: "visitante_invalido" });
+      const id = request.params.id;
+      if (!UUID.test(id)) return reply.code(404).send({ error: "not_found" });
+      const s = scoped(db, inbox.workspaceId);
+      const contact = await s.contacts.findByExternalId(inbox.id, visitorExternalId(token));
+      if (!contact || !(await s.messages.mediaVisibleToContact(contact.id, id))) {
+        return reply.code(404).send({ error: "not_found" });
+      }
+      const media = await s.media.get(id);
+      if (!media) return reply.code(404).send({ error: "not_found" });
+      return sendMedia(reply, opts.files, media);
     },
   );
 

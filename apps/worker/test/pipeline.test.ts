@@ -613,7 +613,11 @@ describe("pipeline de mensagens", () => {
     await waitFor(() => deliveries.length === 2, "resposta e despedida");
     expect(deliveries[0]?.text).toContain("tchau");
     expect(deliveries[1]?.text).toBe("Até logo!");
-    const out = await outbound(r.conversationId);
+    // A entrega fake é registrada antes de o status ser gravado: espera o status.
+    const out = await waitFor(async () => {
+      const rows = await outbound(r.conversationId);
+      return rows.every((m) => m.sendStatus === "enviada") ? rows : null;
+    }, "status enviada");
     expect(out.map((m) => [m.author, m.sendStatus])).toEqual([
       ["bot", "enviada"],
       ["system", "enviada"],

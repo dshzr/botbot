@@ -131,3 +131,27 @@ export async function scheduleAutoReturn(
   };
   await withTimeout(queue.add("auto-return", data, opts), timeoutMs);
 }
+
+/**
+ * Cancela o turno da conversa que ainda não começou (pessoa assumiu ou respondeu): remove o job
+ * atrasado ou esperando um worker. Job ativo fica: quem para esse é o evento `conversation.state`
+ * (o turno relê o estado antes de gravar). Devolve `true` se removeu.
+ */
+export async function cancelPendingInbound(
+  queue: Pick<InboundQueue, "getDeduplicationJobId" | "getJob">,
+  conversationId: string,
+): Promise<boolean> {
+  try {
+    const jobId = await queue.getDeduplicationJobId(`inbound-${conversationId}`);
+    if (!jobId) return false;
+    const job = await queue.getJob(jobId);
+    if (!job) return false;
+    const state = await job.getState();
+    if (state !== "delayed" && state !== "waiting" && state !== "prioritized") return false;
+    await job.remove();
+    return true;
+  } catch {
+    // Corrida com o worker (o job acabou de ficar ativo ou terminou): o turno relê o estado.
+    return false;
+  }
+}

@@ -214,7 +214,7 @@ describe("conversas", () => {
     expect(touched).toMatchObject({ lastMessageFrom: "bot", lastActivityAt: at });
   });
 
-  it("filtros para_responder, com_bot, todas e encerradas, mais a busca", async () => {
+  it("filtros abertas, bot, humano, encerradas e todas, mais a busca escapada", async () => {
     const { db, a } = await twoWorkspaces();
     const ws = scoped(db, a.id);
     const inbox = await ws.inboxes.insert({ name: "Site", channel: "widget" });
@@ -222,41 +222,77 @@ describe("conversas", () => {
       const contact = await ws.contacts.upsertByExternalId(inbox.id, externalId, { name, phone });
       return ws.conversations.insert({ inboxId: inbox.id, contactId: contact.id });
     };
-    const waiting = await mk("c1", "Ana Lima", "+5511911112222");
-    await ws.conversations.setState(waiting.id, "humano");
-    await ws.conversations.touch(waiting.id, "contact");
-    const answered = await mk("c2", "Bruno");
-    await ws.conversations.setState(answered.id, "humano");
-    await ws.conversations.touch(answered.id, "human");
+    const say = (conversationId: string, text: string, externalId: string) =>
+      ws.messages.insertInbound({
+        conversationId,
+        inboxId: inbox.id,
+        kind: "text",
+        text,
+        externalId,
+      });
+    const human = await mk("c1", "Ana Lima", "+5511911112222");
+    await ws.conversations.setState(human.id, "humano");
     const withBot = await mk("c3", "Carla");
+    const discount = await mk("c5", "Eva");
     const closed = await mk("c4", "Davi");
     await ws.conversations.setState(closed.id, "encerrada");
-    await ws.messages.insertInbound({
-      conversationId: withBot.id,
-      inboxId: inbox.id,
-      kind: "text",
-      text: "Quero saber do frete para Recife",
-      externalId: "m1",
-    });
+    await say(withBot.id, "Quero saber do frete para Recife", "m1");
+    await say(withBot.id, "obrigada", "m2");
+    await say(discount.id, "tem 100% de desconto?", "m3");
+    await say(human.id, "o pedido 1000 chegou", "m4");
 
     const ids = async (filters: Parameters<typeof ws.conversations.list>[0]) =>
       (await ws.conversations.list(filters)).map((r) => r.id).sort();
 
-    expect(await ids({ filter: "para_responder" })).toEqual([waiting.id]);
-    expect(await ids({ filter: "com_bot" })).toEqual([withBot.id]);
-    expect(await ids({ filter: "todas" })).toEqual([waiting.id, answered.id, withBot.id].sort());
+    const open = [human.id, withBot.id, discount.id].sort();
+    expect(await ids({})).toEqual(open);
+    expect(await ids({ filter: "abertas" })).toEqual(open);
+    expect(await ids({ filter: "bot" })).toEqual([withBot.id, discount.id].sort());
+    expect(await ids({ filter: "humano" })).toEqual([human.id]);
     expect(await ids({ filter: "encerradas" })).toEqual([closed.id]);
-    expect(await ids({})).toEqual([waiting.id, answered.id, withBot.id].sort());
+    expect(await ids({ filter: "todas" })).toEqual([...open, closed.id].sort());
 
-    expect(await ids({ filter: "todas", q: "ana" })).toEqual([waiting.id]);
-    expect(await ids({ filter: "todas", q: "91111" })).toEqual([waiting.id]);
-    expect(await ids({ filter: "todas", q: "FRETE" })).toEqual([withBot.id]);
-    expect(await ids({ filter: "todas", q: "100%" })).toEqual([]);
-    expect(await ids({ filter: "encerradas", q: "frete" })).toEqual([]);
+    expect(await ids({ q: "ana" })).toEqual([human.id]);
+    expect(await ids({ q: "91111" })).toEqual([human.id]);
+    // Só a última mensagem conta: "frete" ficou na penúltima.
+    expect(await ids({ q: "OBRIGADA" })).toEqual([withBot.id]);
+    expect(await ids({ q: "frete" })).toEqual([]);
+    // `%` é literal: "100%" não acha "1000".
+    expect(await ids({ q: "100%" })).toEqual([discount.id]);
+    expect(await ids({ q: "_" })).toEqual([]);
 
-    // A lista traz o contato junto, mais recente primeiro.
-    const [top] = await ws.conversations.list({ filter: "todas", q: "ana" });
+    const [top] = await ws.conversations.list({ q: "ana" });
     expect(top?.contact).toMatchObject({ name: "Ana Lima", phone: "+5511911112222" });
+    expect(top?.inbox).toEqual({ id: inbox.id, name: "Site", channel: "widget" });
+    expect(top?.lastMessage).toMatchObject({ text: "o pedido 1000 chegou", direction: "in" });
+    expect(top?.lastMessage?.createdAt).toBeInstanceOf(Date);
+    const [quiet] = await ws.conversations.list({ filter: "encerradas" });
+    expect(quiet?.lastMessage).toBeNull();
+  });
+
+  it("cursor continua depois do item, sem repetir nem pular", async () => {
+    const { db, a } = await twoWorkspaces();
+    const ws = scoped(db, a.id);
+    const inbox = await ws.inboxes.insert({ name: "Site", channel: "widget" });
+    const all: string[] = [];
+    const same = new Date();
+    for (let i = 0; i < 7; i++) {
+      const contact = await ws.contacts.upsertByExternalId(inbox.id, `p${i}`, {});
+      const c = await ws.conversations.insert({ inboxId: inbox.id, contactId: contact.id });
+      // Metade com o mesmo instante: o desempate é o id.
+      await ws.conversations.touch(c.id, "contact", i % 2 ? same : new Date(Date.now() + i));
+      all.push(c.id);
+    }
+    const seen: string[] = [];
+    let cursor: { at: string; id: string } | undefined;
+    for (;;) {
+      const page = await ws.conversations.list({ limit: 3, ...(cursor ? { cursor } : {}) });
+      seen.push(...page.map((r) => r.id));
+      if (page.length < 3) break;
+      cursor = page.at(-1)?.cursor;
+    }
+    expect(seen).toHaveLength(7);
+    expect([...seen].sort()).toEqual([...all].sort());
   });
 
   it("recusa contato de outra caixa ou de outro workspace", async () => {

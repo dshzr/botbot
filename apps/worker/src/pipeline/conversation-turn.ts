@@ -11,7 +11,14 @@ import {
   sanitizeError,
   type TurnResult,
 } from "@botbot/agent";
-import { maybeSendOutOfHours, sendOutbound } from "@botbot/channels";
+import {
+  claimClose,
+  finishClose,
+  type LoadedAttendant,
+  loadAttendant,
+  maybeSendOutOfHours,
+  sendOutbound,
+} from "@botbot/channels";
 import {
   type AttendantConfig,
   decryptSecret,
@@ -20,7 +27,6 @@ import {
   keywordHandoff,
   nextUnknownStreak,
   previousConversationSummary,
-  sameMessageText,
   shouldBotReply,
   unknownStreakTriggers,
 } from "@botbot/core";
@@ -36,7 +42,6 @@ import {
 } from "@botbot/db";
 import { type Embedder, prepareKnowledge, workspaceEmbedder } from "@botbot/knowledge";
 import { type InboundJob, scheduleAutoReturn } from "@botbot/queue";
-import { type LoadedAttendant, loadAttendant } from "./attendant.ts";
 import type { IngestDeps, PipelineDeps } from "./deps.ts";
 import { emit } from "./events.ts";
 
@@ -136,6 +141,8 @@ export async function workspaceTimezone(s: Scoped): Promise<string> {
  * Passa a conversa para a equipe: estado `humano` (só se ainda estava com o bot), mensagem de
  * passagem da caixa (autor sistema), eventos e o timer da volta automática.
  */
+export { type ClosedBy, closeConversation } from "@botbot/channels";
+
 export async function applyHandoff(
   deps: PipelineDeps | IngestDeps,
   s: Scoped,
@@ -179,61 +186,6 @@ async function finishHandoff(
       inbox.autoReturnHours * HOUR_MS,
     );
   }
-}
-
-export type ClosedBy = "bot" | "human" | "system";
-
-/**
- * CAS para `encerrada`. O bot só encerra conversa que ainda está com ele; pessoa ou sistema
- * encerram de `bot` ou `humano`. `null` = já estava encerrada ou o estado mudou no meio.
- */
-async function claimClose(s: Scoped, conversationId: string, by: ClosedBy) {
-  if (by === "bot")
-    return s.conversations.setState(conversationId, "encerrada", { ifState: "bot" });
-  const current = await s.conversations.get(conversationId);
-  if (!current || current.state === "encerrada") return null;
-  return s.conversations.setState(conversationId, "encerrada", { ifState: current.state });
-}
-
-/**
- * Depois do CAS: despedida do atendente (`safety.farewellMessage`, autor sistema), a não ser que
- * seja igual à resposta final que acabou de sair; e o evento da conversa.
- */
-async function finishClose(
-  deps: PipelineDeps | IngestDeps,
-  s: Scoped,
-  closed: Conversation,
-  farewell: string | null | undefined,
-  finalReply: string | null,
-): Promise<void> {
-  const text = farewell?.trim();
-  if (text && !(finalReply && sameMessageText(finalReply, text))) {
-    await sendOutbound(deps, s, closed, { author: "system", text });
-  }
-  await emit(deps, s.workspaceId, "conversation.state", {
-    conversationId: closed.id,
-    state: "encerrada",
-  });
-  await emit(deps, s.workspaceId, "conversation.updated", { conversation: closed });
-}
-
-/**
- * Encerra a conversa e envia a despedida do atendente. Reutilizável pelo botão "Encerrar" da API
- * (Task 6). Devolve a conversa encerrada, ou `null` se não havia o que encerrar.
- */
-export async function closeConversation(
-  deps: PipelineDeps | IngestDeps,
-  workspaceId: string,
-  conversationId: string,
-  by: ClosedBy,
-): Promise<Conversation | null> {
-  const s = scoped(deps.db, workspaceId);
-  const closed = await claimClose(s, conversationId, by);
-  if (!closed) return null;
-  const inbox = await s.inboxes.get(closed.inboxId);
-  const loaded = await loadAttendant(s, inbox?.attendantId ?? closed.attendantId);
-  await finishClose(deps, s, closed, loaded?.config.safety.farewellMessage, null);
-  return closed;
 }
 
 type Built = { row: ProviderRow; provider: ModelProvider; secret: string | null };

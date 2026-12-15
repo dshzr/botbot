@@ -1,3 +1,5 @@
+export { type LoadedAttendant, loadAttendant } from "./attendant.ts";
+export { type ClosedBy, claimClose, closeConversation, finishClose } from "./close.ts";
 export type { IngestDeps, IngestLog } from "./deps.ts";
 export { emit } from "./events.ts";
 export {

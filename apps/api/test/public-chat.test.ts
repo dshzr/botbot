@@ -35,11 +35,10 @@ const s = useTestServer(
   {},
   {
     realtime: { valkey, eventsChannel: channel, pingMs: 1000, authTimeoutMs: 1000 },
-    publicChat: {
+    publicChat: { limitsPrefix: tag, scriptsDir },
+    pipeline: {
       queues: { inbound: fakeQueue("inbound"), outbound: fakeQueue("outbound") } as never,
-      limitsPrefix: tag,
       groupingWindowMs: 1000,
-      scriptsDir,
     },
   },
 );
@@ -300,7 +299,8 @@ describe("POST /api/public/chat/:publicKey/messages", () => {
     const res = await send(await newVisitor(), { text: "61" }, { ip });
     expect(res.statusCode).toBe(429);
     expect(turns().length).toBe(before);
-  });
+    // 64 requisições em série: na suíte inteira (banco disputado) passa de 5 s.
+  }, 20_000);
 
   it("clientId repetido não duplica a mensagem", async () => {
     const token = await newVisitor();

@@ -1,7 +1,7 @@
+import { loadAttendant } from "@botbot/channels";
 import { scoped } from "@botbot/db";
 import { OUTBOUND_ATTEMPTS, OutboundJobSchema } from "@botbot/queue";
 import type { Job } from "bullmq";
-import { loadAttendant } from "./attendant.ts";
 import { botGate, workspaceTimezone } from "./conversation-turn.ts";
 import type { PipelineDeps } from "./deps.ts";
 import { emit } from "./events.ts";
