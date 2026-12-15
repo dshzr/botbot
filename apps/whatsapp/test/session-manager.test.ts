@@ -1,0 +1,395 @@
+import { randomBytes } from "node:crypto";
+import { scoped } from "@botbot/db";
+import { useTestDb } from "@botbot/db/testing";
+import {
+  type BotbotEvent,
+  createValkey,
+  publishWhatsappCommand,
+  subscribeWhatsappCommands,
+  type WhatsappCommand,
+  whatsappCommandsChannel,
+} from "@botbot/queue";
+import { pino } from "pino";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { usePostgresAuthState } from "../src/auth-state.ts";
+import { handleCommand, resumeSessions } from "../src/commands.ts";
+import { REASONS, SessionManager } from "../src/session-manager.ts";
+import { fakeClock, fakeFactory } from "./fake-socket.ts";
+import { makeWhatsappInbox, testKeys, valkeyTestUrl } from "./helpers.ts";
+
+const t = useTestDb();
+const keys = testKeys();
+const log = pino({ level: "silent" });
+
+function setup() {
+  const events: BotbotEvent[] = [];
+  const factory = fakeFactory();
+  const clock = fakeClock();
+  const manager = new SessionManager({
+    db: t.db(),
+    keys,
+    valkey: {
+      publish: async (_ch: string, raw: string) => {
+        events.push(JSON.parse(raw) as BotbotEvent);
+        return 1;
+      },
+    } as never,
+    eventsChannel: "teste:events",
+    createSocket: factory.create,
+    log,
+    timers: clock.timers,
+  });
+  return { manager, events, factory, clock };
+}
+
+async function config(workspaceId: string, inboxId: string) {
+  const row = await scoped(t.db(), workspaceId).inboxes.get(inboxId);
+  return row?.config ?? {};
+}
+
+async function sessionRows(workspaceId: string, inboxId: string) {
+  return scoped(t.db(), workspaceId).whatsappAuth.count(inboxId);
+}
+
+let env: ReturnType<typeof setup>;
+beforeEach(() => {
+  env = setup();
+});
+
+describe("SessionManager", () => {
+  it("QR emitido vira evento whatsapp.qr e a caixa fica aguardando_leitura", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    expect(await env.manager.start(inbox.id)).toBe(true);
+    env.factory.last().qr("2@abc");
+    await env.manager.idle();
+
+    expect(env.events).toContainEqual({
+      type: "whatsapp.qr",
+      workspaceId,
+      payload: { inboxId: inbox.id, qr: "2@abc" },
+    });
+    expect((await config(workspaceId, inbox.id)).status).toBe("aguardando_leitura");
+    expect(env.manager.status(inbox.id)).toBe("aguardando_leitura");
+    const updated = env.events.find((e) => e.type === "inbox.updated");
+    expect(updated?.workspaceId).toBe(workspaceId);
+    expect(updated?.payload.inbox).toMatchObject({
+      id: inbox.id,
+      config: { status: "aguardando_leitura" },
+    });
+    expect(updated?.payload.inbox).not.toHaveProperty("workspaceId");
+  });
+
+  it("com telefone pede o código de pareamento no lugar do QR", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    await env.manager.start(inbox.id, { pairingPhone: "+5511988887777" });
+    env.factory.last().qr();
+    env.factory.last().qr();
+    await env.manager.idle();
+
+    expect(env.factory.last().pairingRequests).toEqual(["5511988887777"]);
+    expect(env.events.filter((e) => e.type === "whatsapp.qr")).toHaveLength(0);
+    expect(env.events).toContainEqual({
+      type: "whatsapp.pairing_code",
+      workspaceId,
+      payload: { inboxId: inbox.id, code: "ABCD1234" },
+    });
+  });
+
+  it("conexão aberta → conectado com número e nome, sessão gravada", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    await env.manager.start(inbox.id);
+    env.factory.last().qr();
+    env.factory.last().open("+5511999990000", "Padaria");
+    await env.manager.idle();
+
+    expect(await config(workspaceId, inbox.id)).toMatchObject({
+      status: "conectado",
+      phone: "+5511999990000",
+      displayName: "Padaria",
+      statusReason: null,
+    });
+    expect(await sessionRows(workspaceId, inbox.id)).toBeGreaterThan(0);
+  });
+
+  it("queda comum → reconectando com esperas 1 s, 2 s, 5 s, 15 s, 60 s e depois 60 s", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    await env.manager.start(inbox.id);
+    env.factory.last().open("+5511999990002");
+    await env.manager.idle();
+
+    for (let i = 0; i < 7; i++) {
+      env.factory.last().close(428);
+      await env.manager.idle();
+      expect(env.manager.status(inbox.id)).toBe("reconectando");
+      expect(env.clock.pendingCount()).toBe(1);
+      env.clock.fire();
+    }
+    expect(env.clock.delays).toEqual([1000, 2000, 5000, 15_000, 60_000, 60_000, 60_000]);
+    expect(env.factory.sockets).toHaveLength(8);
+    expect((await config(workspaceId, inbox.id)).status).toBe("reconectando");
+
+    // Abriu de novo: a espera volta para 1 s.
+    env.factory.last().open("+5511999990002");
+    await env.manager.idle();
+    expect((await config(workspaceId, inbox.id)).status).toBe("conectado");
+    env.factory.last().close(408);
+    await env.manager.idle();
+    expect(env.clock.delays.at(-1)).toBe(1000);
+  });
+
+  it("restartRequired (515) depois do pareamento abre outro socket na hora", async () => {
+    const { inbox } = await makeWhatsappInbox(t.db());
+    await env.manager.start(inbox.id);
+    env.factory.last().qr();
+    env.factory.last().open("+5511999990003");
+    env.factory.last().close(515);
+    await env.manager.idle();
+    expect(env.factory.sockets).toHaveLength(2);
+    expect(env.clock.delays).toEqual([]);
+  });
+
+  it("loggedOut → desconectado com motivo, sessão apagada, sem nova tentativa", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    await env.manager.start(inbox.id);
+    env.factory.last().open("+5511999990004");
+    await env.manager.idle();
+    expect(await sessionRows(workspaceId, inbox.id)).toBeGreaterThan(0);
+
+    env.factory.last().close(401);
+    await env.manager.idle();
+    expect(await config(workspaceId, inbox.id)).toMatchObject({
+      status: "desconectado",
+      statusReason: REASONS.loggedOut,
+    });
+    expect(await sessionRows(workspaceId, inbox.id)).toBe(0);
+    expect(env.clock.pendingCount()).toBe(0);
+    expect(env.factory.sockets).toHaveLength(1);
+    expect(env.manager.status(inbox.id)).toBeNull();
+  });
+
+  it.each([403, 402])(
+    "código de banimento %i → banido, sessão apagada, sem nova tentativa",
+    async (code) => {
+      const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+      await env.manager.start(inbox.id);
+      env.factory.last().open("+5511999990005");
+      env.factory.last().close(code);
+      await env.manager.idle();
+      expect(await config(workspaceId, inbox.id)).toMatchObject({
+        status: "banido",
+        statusReason: REASONS.banned,
+      });
+      expect(await sessionRows(workspaceId, inbox.id)).toBe(0);
+      expect(env.clock.pendingCount()).toBe(0);
+      expect(env.factory.sockets).toHaveLength(1);
+    },
+  );
+
+  it("QR que ninguém leu e a conexão fecha → desconectado, sem gerar QR para sempre", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    await env.manager.start(inbox.id);
+    env.factory.last().qr();
+    env.factory.last().close(408);
+    await env.manager.idle();
+    expect(await config(workspaceId, inbox.id)).toMatchObject({
+      status: "desconectado",
+      statusReason: REASONS.qrExpired,
+    });
+    expect(env.clock.pendingCount()).toBe(0);
+  });
+
+  it("logout sai do WhatsApp e apaga a sessão", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    await env.manager.start(inbox.id);
+    const socket = env.factory.last();
+    socket.open("+5511999990006");
+    await env.manager.idle();
+
+    await env.manager.logout(inbox.id);
+    expect(socket.loggedOut).toBe(true);
+    expect(socket.ended).toBe(true);
+    expect(await sessionRows(workspaceId, inbox.id)).toBe(0);
+    expect(await config(workspaceId, inbox.id)).toMatchObject({
+      status: "desconectado",
+      phone: null,
+      displayName: null,
+    });
+    // Eventos atrasados do socket antigo não ressuscitam nada.
+    socket.close(428);
+    await env.manager.idle();
+    expect(env.clock.pendingCount()).toBe(0);
+  });
+
+  it("disconnect desliga sem apagar a sessão; connect religa sem QR", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    await env.manager.start(inbox.id);
+    env.factory.last().open("+5511999990007");
+    await env.manager.idle();
+
+    await env.manager.stop(inbox.id);
+    expect(env.factory.last().ended).toBe(true);
+    expect((await config(workspaceId, inbox.id)).status).toBe("desconectado");
+    expect(await sessionRows(workspaceId, inbox.id)).toBeGreaterThan(0);
+
+    await env.manager.start(inbox.id);
+    // O socket novo recebe as credenciais gravadas (já pareado).
+    expect(env.factory.last().auth.creds.me?.id).toBe("5511999990007:3@s.whatsapp.net");
+  });
+
+  it("mesmo número já conectado em outra caixa → a segunda fica desconectada com o motivo", async () => {
+    const a = await makeWhatsappInbox(t.db());
+    const b = await makeWhatsappInbox(t.db());
+    await env.manager.start(a.inbox.id);
+    env.factory.last().open("+5511999990008");
+    await env.manager.idle();
+
+    await env.manager.start(b.inbox.id);
+    const second = env.factory.last();
+    second.open("+5511999990008");
+    await env.manager.idle();
+
+    expect(await config(b.workspaceId, b.inbox.id)).toMatchObject({
+      status: "desconectado",
+      statusReason: "Este número já está conectado em outra caixa",
+      phone: null,
+    });
+    expect(second.loggedOut).toBe(true);
+    expect(await sessionRows(b.workspaceId, b.inbox.id)).toBe(0);
+    // A primeira continua conectada.
+    expect((await config(a.workspaceId, a.inbox.id)).status).toBe("conectado");
+    expect(env.manager.status(a.inbox.id)).toBe("conectado");
+  });
+
+  it("start recusa caixa que não é whatsapp_qr", async () => {
+    const { workspaceId } = await makeWhatsappInbox(t.db());
+    const widget = await scoped(t.db(), workspaceId).inboxes.insert({
+      name: "W",
+      channel: "widget",
+    });
+    expect(await env.manager.start(widget.id)).toBe(false);
+    expect(env.factory.sockets).toHaveLength(0);
+  });
+});
+
+describe("config da caixa", () => {
+  it("PATCH do config preserva status, número, nome e motivo escritos pelo serviço", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    const s = scoped(t.db(), workspaceId);
+    await s.inboxes.mergeConfig(inbox.id, {
+      status: "conectado",
+      phone: "+5511999990009",
+      displayName: "Loja",
+      statusReason: null,
+    });
+    const row = await s.inboxes.update(inbox.id, {
+      config: {
+        maxSendsPerHour: 50,
+        audience: "lista",
+        allowList: ["+5511911112222"],
+        status: "banido",
+      },
+    });
+    expect(row?.config).toEqual({
+      maxSendsPerHour: 50,
+      audience: "lista",
+      allowList: ["+5511911112222"],
+      status: "conectado",
+      phone: "+5511999990009",
+      displayName: "Loja",
+    });
+  });
+});
+
+describe("comandos", () => {
+  it("boot religa só as caixas whatsapp_qr ativas com sessão", async () => {
+    const withSession = await makeWhatsappInbox(t.db());
+    const auth = await usePostgresAuthState(
+      { db: t.db(), keys, workspaceId: withSession.workspaceId },
+      withSession.inbox.id,
+    );
+    await auth.saveCreds();
+    const closed = await makeWhatsappInbox(t.db());
+    const closedAuth = await usePostgresAuthState(
+      { db: t.db(), keys, workspaceId: closed.workspaceId },
+      closed.inbox.id,
+    );
+    await closedAuth.saveCreds();
+    await scoped(t.db(), closed.workspaceId).inboxes.update(closed.inbox.id, {
+      status: "encerrada",
+    });
+    await makeWhatsappInbox(t.db()); // sem sessão
+
+    const started: string[] = [];
+    const n = await resumeSessions({
+      db: t.db(),
+      log,
+      manager: {
+        start: async (id: string) => {
+          started.push(id);
+          return true;
+        },
+      },
+    });
+    expect(started).toContain(withSession.inbox.id);
+    expect(started).not.toContain(closed.inbox.id);
+    expect(n).toBe(started.length);
+  });
+
+  it("comando de caixa de outro workspace é ignorado", async () => {
+    const { inbox } = await makeWhatsappInbox(t.db());
+    const other = await makeWhatsappInbox(t.db());
+    const ok = await handleCommand(
+      { db: t.db(), log, manager: env.manager },
+      { type: "connect", workspaceId: other.workspaceId, inboxId: inbox.id },
+    );
+    expect(ok).toBe(false);
+    expect(env.factory.sockets).toHaveLength(0);
+  });
+
+  it("comandos chegam pelo Valkey (banco 13) e mexem na sessão", async () => {
+    const { workspaceId, inbox } = await makeWhatsappInbox(t.db());
+    const valkey = createValkey(valkeyTestUrl());
+    const channel = whatsappCommandsChannel(`teste-${randomBytes(4).toString("hex")}`);
+    const seen: WhatsappCommand[] = [];
+    const sub = await subscribeWhatsappCommands(
+      valkey,
+      async (cmd) => {
+        await handleCommand({ db: t.db(), log, manager: env.manager }, cmd);
+        seen.push(cmd);
+      },
+      channel,
+    );
+    try {
+      await valkey.publish(channel, "lixo");
+      await valkey.publish(
+        channel,
+        JSON.stringify({ type: "pair", workspaceId, inboxId: inbox.id, phone: "123" }),
+      );
+      await publishWhatsappCommand(
+        valkey,
+        { type: "pair", workspaceId, inboxId: inbox.id, phone: "+5511988880000" },
+        channel,
+      );
+      await expect.poll(() => seen.length).toBe(1);
+      env.factory.last().qr();
+      await env.manager.idle();
+      expect(env.factory.last().pairingRequests).toEqual(["5511988880000"]);
+
+      await publishWhatsappCommand(
+        valkey,
+        { type: "logout", workspaceId, inboxId: inbox.id },
+        channel,
+      );
+      await expect.poll(() => seen.length).toBe(2);
+      expect(env.manager.status(inbox.id)).toBeNull();
+      expect((await config(workspaceId, inbox.id)).status).toBe("desconectado");
+    } finally {
+      await sub.close();
+      await valkey.quit();
+    }
+  });
+});
+
+afterAll(async () => {
+  await env?.manager.closeAll();
+});

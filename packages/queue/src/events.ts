@@ -9,6 +9,10 @@ export const EVENT_TYPES = [
   "inbox.updated",
   /** Quem muda o estado da conversa fora do worker (pessoa assumiu) avisa o worker. */
   "conversation.state",
+  /** Serviço `whatsapp`: QR novo para ler (`{ inboxId, qr }`). */
+  "whatsapp.qr",
+  /** Serviço `whatsapp`: código de pareamento de 8 dígitos (`{ inboxId, code }`). */
+  "whatsapp.pairing_code",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

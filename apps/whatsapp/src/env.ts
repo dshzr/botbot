@@ -1,0 +1,22 @@
+import { z } from "zod";
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
+  DATABASE_URL: z.url(),
+  VALKEY_URL: z.string().min(1, "VALKEY_URL ausente"),
+  BOTBOT_MASTER_KEY: z.string().min(1, "BOTBOT_MASTER_KEY ausente"),
+});
+
+export type Env = z.output<typeof EnvSchema>;
+
+/** Valida as variáveis de ambiente; lança com a lista do que falta ou está errado. */
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const present = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ""));
+  const parsed = EnvSchema.safeParse(present);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+    throw new Error(`Ambiente inválido:\n- ${issues.join("\n- ")}`);
+  }
+  return parsed.data;
+}

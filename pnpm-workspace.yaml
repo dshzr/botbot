@@ -3,5 +3,7 @@ packages:
   - "packages/*"
   - "e2e"
 allowBuilds:
+  baileys: false
   esbuild: true
   msgpackr-extract: false
+  protobufjs: false

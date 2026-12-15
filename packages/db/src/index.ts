@@ -59,3 +59,8 @@ export {
   scoped,
   type WorkspacePatch,
 } from "./scoped.ts";
+export {
+  getWhatsappInbox,
+  listWhatsappInboxesWithSession,
+  type WhatsappInboxRef,
+} from "./whatsapp-service.ts";

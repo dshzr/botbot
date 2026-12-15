@@ -131,3 +131,12 @@ export {
   scheduleAutoReturn,
   type TimersQueue,
 } from "./pipeline.ts";
+export {
+  DEFAULT_WHATSAPP_COMMANDS_CHANNEL,
+  E164,
+  publishWhatsappCommand,
+  subscribeWhatsappCommands,
+  type WhatsappCommand,
+  WhatsappCommandSchema,
+  whatsappCommandsChannel,
+} from "./whatsapp.ts";

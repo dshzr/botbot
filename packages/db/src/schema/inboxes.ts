@@ -29,9 +29,40 @@ export type ScheduleRange = { start: string; end: string };
 /** Horário da caixa: dia da semana (0 = domingo … 6 = sábado) → faixas. Dia sem faixa = fechado. */
 export type InboxSchedule = { days: Partial<Record<0 | 1 | 2 | 3 | 4 | 5 | 6, ScheduleRange[]>> };
 
+export const WHATSAPP_STATUSES = [
+  "aguardando_leitura",
+  "conectado",
+  "reconectando",
+  "desconectado",
+  "banido",
+] as const;
+export type WhatsappStatus = (typeof WHATSAPP_STATUSES)[number];
+
+export const WHATSAPP_AUDIENCES = ["todos", "fora_dos_contatos", "lista"] as const;
+export type WhatsappAudience = (typeof WHATSAPP_AUDIENCES)[number];
+
+/** Padrões das configurações do WhatsApp quando a caixa não define. */
+export const WHATSAPP_DEFAULTS = {
+  maxSendsPerHour: 200,
+  staleReplyMinutes: 15,
+  audience: "todos",
+} as const satisfies {
+  maxSendsPerHour: number;
+  staleReplyMinutes: number;
+  audience: WhatsappAudience;
+};
+
+/**
+ * Campos do WhatsApp que só o serviço `whatsapp` escreve (status da conexão, número e nome). O
+ * PATCH da caixa troca o `config` inteiro, mas `inboxes.update` sempre preserva estes campos.
+ */
+export const WHATSAPP_SERVICE_FIELDS = ["phone", "displayName", "status", "statusReason"] as const;
+
 /**
  * Configuração por canal. Widget: cor, posição, mensagem inicial e `allowedDomains`. Página
- * pública: `slug` (único entre todos os workspaces), título e descrição. WhatsApp: Plano 5.
+ * pública: `slug` (único entre todos os workspaces), título e descrição. WhatsApp: número e nome
+ * conectados, status da conexão e motivo (escritos só pelo serviço), limite de envios por hora,
+ * minutos para mensagem atrasada, quem o bot atende e listas (números E.164).
  */
 export type InboxConfig = {
   color?: string;
@@ -41,6 +72,15 @@ export type InboxConfig = {
   slug?: string;
   title?: string;
   description?: string;
+  phone?: string | null;
+  displayName?: string | null;
+  status?: WhatsappStatus;
+  statusReason?: string | null;
+  maxSendsPerHour?: number;
+  staleReplyMinutes?: number;
+  audience?: WhatsappAudience;
+  allowList?: string[];
+  blockList?: string[];
   [key: string]: unknown;
 };
 

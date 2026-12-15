@@ -27,11 +27,19 @@ import {
   messages,
   type SendStatus,
 } from "./schema/conversations.ts";
-import { type InboxChannel, type InboxMode, type InboxStatus, inboxes } from "./schema/inboxes.ts";
+import {
+  type InboxChannel,
+  type InboxConfig,
+  type InboxMode,
+  type InboxStatus,
+  inboxes,
+  WHATSAPP_SERVICE_FIELDS,
+} from "./schema/inboxes.ts";
 import { faqEntries, faqs, knowledgeChunks, knowledgeSources } from "./schema/knowledge.ts";
 import { mediaObjects } from "./schema/media.ts";
 import { quickReplies } from "./schema/quick-replies.ts";
 import { agentRuns } from "./schema/runs.ts";
+import { whatsappAuth } from "./schema/whatsapp.ts";
 import { workspaces } from "./schema/workspaces.ts";
 
 type Managed = "id" | "workspaceId" | "createdAt" | "updatedAt";
@@ -996,9 +1004,36 @@ export function scoped(db: DbExecutor, workspaceId: string) {
         };
         // Modo humano não tem atendente (R-X).
         if (rest.mode === "humano") rest.attendantId = null;
+        // O `config` novo substitui o antigo, mas os campos do serviço `whatsapp` (status, número,
+        // nome, motivo) continuam os do banco: só `mergeConfig` os escreve.
+        let config: SQL | undefined;
+        if (rest.config) {
+          const incoming = { ...rest.config };
+          for (const k of WHATSAPP_SERVICE_FIELDS) delete incoming[k];
+          const kept = sql.join(
+            WHATSAPP_SERVICE_FIELDS.map((k) => sql`${k}::text, ${inboxes.config}->${k}`),
+            sql`, `,
+          );
+          config = sql`${JSON.stringify(incoming)}::jsonb || jsonb_strip_nulls(jsonb_build_object(${kept}))`;
+        }
         const [row] = await db
           .update(inboxes)
-          .set({ ...rest, updatedAt: new Date() })
+          .set({ ...rest, ...(config ? { config } : {}), updatedAt: new Date() })
+          .where(and(eq(inboxes.id, id), eq(inboxes.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+      /**
+       * Mescla campos no `config` (`config || patch`) sem tocar no resto: é como o serviço
+       * `whatsapp` grava status, número, nome e motivo sem atropelar um PATCH ao mesmo tempo.
+       */
+      mergeConfig: async (id: string, patch: Partial<InboxConfig>) => {
+        const [row] = await db
+          .update(inboxes)
+          .set({
+            config: sql`${inboxes.config} || ${JSON.stringify(patch)}::jsonb`,
+            updatedAt: new Date(),
+          })
           .where(and(eq(inboxes.id, id), eq(inboxes.workspaceId, workspaceId)))
           .returning();
         return row ?? null;
@@ -1625,6 +1660,83 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           .from(mediaObjects)
           .where(and(eq(mediaObjects.id, id), eq(mediaObjects.workspaceId, workspaceId)));
         return row ?? null;
+      },
+    },
+
+    /**
+     * Estado de autenticação do Baileys (`whatsapp_auth`). Os valores chegam e saem cifrados: quem
+     * cifra é o serviço `whatsapp` (`usePostgresAuthState`). Caixa de outro workspace = vazio.
+     */
+    whatsappAuth: {
+      get: async (inboxId: string, keys: string[]) => {
+        if (keys.length === 0) return [];
+        return db
+          .select({ key: whatsappAuth.key, valueEncrypted: whatsappAuth.valueEncrypted })
+          .from(whatsappAuth)
+          .where(
+            and(
+              eq(whatsappAuth.workspaceId, workspaceId),
+              eq(whatsappAuth.inboxId, inboxId),
+              inArray(whatsappAuth.key, keys),
+            ),
+          );
+      },
+      /** Grava (ou troca) várias chaves de uma vez; a caixa precisa ser deste workspace. */
+      upsert: async (inboxId: string, entries: { key: string; valueEncrypted: string }[]) => {
+        if (entries.length === 0) return;
+        const [inbox] = await db
+          .select({ id: inboxes.id })
+          .from(inboxes)
+          .where(and(eq(inboxes.id, inboxId), eq(inboxes.workspaceId, workspaceId)));
+        if (!inbox) throw new Error("caixa não encontrada neste workspace");
+        await db
+          .insert(whatsappAuth)
+          .values(entries.map((e) => ({ ...e, inboxId, workspaceId })))
+          .onConflictDoUpdate({
+            target: [whatsappAuth.inboxId, whatsappAuth.key],
+            set: { valueEncrypted: sql`excluded.value_encrypted`, updatedAt: new Date() },
+          });
+      },
+      remove: async (inboxId: string, keys: string[]) => {
+        if (keys.length === 0) return;
+        await db
+          .delete(whatsappAuth)
+          .where(
+            and(
+              eq(whatsappAuth.workspaceId, workspaceId),
+              eq(whatsappAuth.inboxId, inboxId),
+              inArray(whatsappAuth.key, keys),
+            ),
+          );
+      },
+      /** Chaves de um prefixo (ex.: `lid-mapping:`), para listar um tipo inteiro. */
+      listKeys: async (inboxId: string, prefix: string) => {
+        const rows = await db
+          .select({ key: whatsappAuth.key })
+          .from(whatsappAuth)
+          .where(
+            and(
+              eq(whatsappAuth.workspaceId, workspaceId),
+              eq(whatsappAuth.inboxId, inboxId),
+              sql`starts_with(${whatsappAuth.key}, ${prefix})`,
+            ),
+          );
+        return rows.map((r) => r.key);
+      },
+      /** Apaga a sessão inteira da caixa (logout). Devolve quantas linhas saíram. */
+      clear: async (inboxId: string) => {
+        const rows = await db
+          .delete(whatsappAuth)
+          .where(and(eq(whatsappAuth.workspaceId, workspaceId), eq(whatsappAuth.inboxId, inboxId)))
+          .returning({ id: whatsappAuth.id });
+        return rows.length;
+      },
+      count: async (inboxId: string) => {
+        const [row] = await db
+          .select({ n: count() })
+          .from(whatsappAuth)
+          .where(and(eq(whatsappAuth.workspaceId, workspaceId), eq(whatsappAuth.inboxId, inboxId)));
+        return row?.n ?? 0;
       },
     },
 

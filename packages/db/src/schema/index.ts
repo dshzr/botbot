@@ -7,4 +7,5 @@ export * from "./knowledge.ts";
 export * from "./media.ts";
 export * from "./quick-replies.ts";
 export * from "./runs.ts";
+export * from "./whatsapp.ts";
 export * from "./workspaces.ts";
