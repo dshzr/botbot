@@ -1,22 +1,21 @@
-# Botbot — Plano 7: produção, áudio e acabamentos
+# Botbot — Plano 7: produção e acabamentos
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** O Botbot sobe inteiro numa VPS pelo Easypanel com um Compose de produção, guarda arquivos
-no MinIO, faz backup diário, transcreve áudios (nas conversas e na janela de teste), mostra custo em
+no MinIO, faz backup diário, mostra custo em
 dinheiro dos provedores por chave e permite atualizar os CLIs das assinaturas pelo painel.
 
 **Architecture:** Cada app ganha um Dockerfile `node:22-slim` multi-stage. Um `docker/compose.prod.yml`
-liga `postgres`, `valkey`, `minio`, `whisper`, `ollama`, `api`, `worker`, `whatsapp` e `web`, com
+liga `postgres`, `valkey`, `minio`, `ollama`, `api`, `worker`, `whatsapp` e `web`, com
 migrations num serviço `migrate` que roda antes da API. O proxy do Easypanel roteia `/api/*` para a
 `api` e o resto para a `web` (topologia já decidida em `docs/operacao/topologia.md`). O `FileStore`
-ganha o driver S3. A transcrição usa um servidor Whisper compatível com a API da OpenAI.
+ganha o driver S3. Sem transcrição de áudio (cancelada pelo Wellington em 15/12/2026).
 
-**Tech Stack:** o dos Planos 1–6, mais Docker multi-stage, MinIO, `@aws-sdk/client-s3`, speaches
-(faster-whisper) com API compatível com OpenAI, `pg_dump`.
+**Tech Stack:** o dos Planos 1–6, mais Docker multi-stage, MinIO, `@aws-sdk/client-s3`, `pg_dump`.
 
 **Spec:** `docs/superpowers/specs/2026-12-14-atendentes-design.md` (§5 Stack: execução, onde roda,
-arquivos, transcrição; §6.1 Multimodal e janela de teste com áudio; §8 binário do `claude`
+arquivos; §6.1 Multimodal — sem a parte de áudio, cancelada; §8 binário do `claude`
 atualizado pelo painel; §11)
 
 **Pré-requisito:** código dos Planos 1–6 (branch próprio a partir do branch do Plano 6).
@@ -40,14 +39,14 @@ atualizado pelo painel; §11)
 - **Arquivos:** driver S3 do `FileStore` (MinIO em produção, disco em dev continua possível por
   `FILES_DRIVER=disk|s3`); buckets privados; nada servido direto do MinIO para o navegador — a API
   serve mídia autenticada (painel) ou pelo token do visitante (widget).
-- **Transcrição:** `WHISPER_URL` (compatível com `/v1/audio/transcriptions`); áudio até **10 MB** e
-  **5 minutos**; idioma do atendente; falha → o bot responde "Não consegui ouvir o áudio, pode
-  escrever?" e segue; texto transcrito gravado na mensagem e mostrado no painel abaixo do áudio.
+- **Sem transcrição de áudio (15/12/2026):** o Wellington cancelou a transcrição no produto inteiro.
+  Nada de `WHISPER_URL`, serviço `whisper`, gravador na janela de teste nem texto abaixo do áudio.
+  Rulings P7-15..P7-18 anulados. A opção `multimodal.audioTranscription` sai na rodada final.
 - **Custo em dinheiro:** só para provedores por chave com preço conhecido no cache de modelos
   (`priceInPerMTok`/`priceOutPerMTok`); `cost_usd = (in × preçoIn + out × preçoOut) / 1e6`; sem preço
   → nulo e a tela mostra "—"; assinatura → "assinatura".
 - **Limite de turnos simultâneos** no worker: `WORKER_TURN_CONCURRENCY` (padrão **4**), para caber em
-  4 vCPU/8 GB com Whisper, Ollama e processos `claude`/`codex`.
+  4 vCPU/8 GB com Ollama e processos `claude`/`codex`.
 - **Atualizar CLIs pelo painel:** a tela de Provedores mostra a versão instalada do `claude` e do
   `codex` e a última versão publicada; **Atualizar** instala a nova versão numa pasta de binários
   gerenciada (`<BOTBOT_DATA_DIR>/bin/<cli>/<versão>`), confere a integridade publicada pelo npm,
@@ -56,8 +55,7 @@ atualizado pelo painel; §11)
 ## Review Focus
 
 1. **API sobe antes das migrations** → não sobe: depende do `migrate` terminar. Teste na Task 1.
-2. **Áudio longo demais ou formato estranho** → resposta educada pedindo texto, sem travar a conversa.
-   Teste na Task 3.
+2. ~~Áudio longo demais ou formato estranho~~ → cancelado junto com a Task 3.
 3. **MinIO fora do ar no envio de um anexo** → erro claro no painel, nada gravado pela metade. Teste na
    Task 2.
 4. **Atualização do CLI que falha no meio** → a versão anterior continua ativa. Teste na Task 5.
@@ -108,7 +106,10 @@ atualizado pelo painel; §11)
 
 ---
 
-### Task 3: Transcrição de áudio (conversas e janela de teste)
+### Task 3: Transcrição de áudio (conversas e janela de teste) — CANCELADA
+
+> **Cancelada pelo Wellington em 15/12/2026:** não haverá transcrição de áudio no produto. Não
+> implementar nada desta seção (servidor, bolha, gravador, `audio.spec.ts`). Mantida só como histórico.
 
 **Files:**
 - Create: `packages/agent/src/audio/transcribe.ts`, `apps/web/src/components/playground/audio-recorder.tsx`
