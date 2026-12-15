@@ -687,6 +687,45 @@ describe("mensagens: id externo gravado antes do envio", () => {
   });
 });
 
+describe("mensagens: ordem de envio na conversa", () => {
+  it("olderSendable acha a mais antiga ainda por sair; enviada, antiga demais ou de outro workspace não conta", async () => {
+    const { db, a, b } = await twoWorkspaces();
+    const ws = scoped(db, a.id);
+    const { inbox, conversation } = await seed(ws);
+    const out = (text: string) =>
+      ws.messages.insertOutbound({
+        conversationId: conversation.id,
+        inboxId: inbox.id,
+        author: "bot",
+        kind: "text",
+        text,
+      });
+    const one = await out("um");
+    const two = await out("dois");
+    const three = await out("três");
+    const since = new Date(one.createdAt.getTime() - 60_000);
+    expect(await ws.messages.olderSendable(conversation.id, one.id, since)).toBeNull();
+    expect(await ws.messages.olderSendable(conversation.id, three.id, since)).toMatchObject({
+      id: one.id,
+      sendStatus: "pendente",
+    });
+    expect(
+      await scoped(db, b.id).messages.olderSendable(conversation.id, three.id, since),
+    ).toBeNull();
+    await ws.messages.setSendStatus(one.id, "enviada");
+    await ws.messages.setSendStatus(two.id, "aguardando_limite");
+    expect(await ws.messages.olderSendable(conversation.id, three.id, since)).toMatchObject({
+      id: two.id,
+      sendStatus: "aguardando_limite",
+    });
+    await ws.messages.setSendStatus(two.id, "erro", { error: "x" });
+    expect(await ws.messages.olderSendable(conversation.id, three.id, since)).toBeNull();
+    await ws.messages.setSendStatus(two.id, "pendente");
+    const later = new Date(two.createdAt.getTime() + 1);
+    expect(await ws.messages.olderSendable(conversation.id, three.id, later)).toBeNull();
+  });
+});
+
 describe("contatos: LID que ganha número", () => {
   it("rekey troca o id externo do mesmo contato; se o do número já existe, devolve esse", async () => {
     const { db, a, b } = await twoWorkspaces();

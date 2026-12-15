@@ -4,6 +4,10 @@ import type { Redis } from "ioredis";
 export const conversationLockKey = (prefix: string, conversationId: string) =>
   `${prefix}:conversation:${conversationId}`;
 
+/** Trava de envio da caixa: um envio por vez em cada caixa, caixas diferentes em paralelo. */
+export const inboxSendLockKey = (prefix: string, inboxId: string) =>
+  `${prefix}:inbox-send:${inboxId}`;
+
 /** Renova só se a trava ainda é deste dono. */
 const RENEW = `if redis.call("get", KEYS[1]) == ARGV[1] then
   return redis.call("pexpire", KEYS[1], ARGV[2])

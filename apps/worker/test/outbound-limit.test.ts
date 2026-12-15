@@ -46,8 +46,14 @@ function setup(script: (() => Promise<{ externalId: string | null }>)[]) {
         events.push(JSON.parse(raw) as BotbotEvent);
         return 1;
       },
+      // Trava de envio da caixa sempre livre (o paralelismo é testado no BullMQ de verdade).
+      set: async () => "OK",
+      eval: async () => 1,
     },
     eventsChannel: "teste:events",
+    lockPrefix: "teste:lock",
+    timing: DEFAULT_TIMING,
+    now: () => new Date(),
     channels: createChannelRegistry([channel]),
   } as unknown as PipelineDeps;
   return { deps, events };

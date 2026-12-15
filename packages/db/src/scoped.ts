@@ -1494,6 +1494,29 @@ export function scoped(db: DbExecutor, workspaceId: string) {
         return row !== undefined;
       },
       /**
+       * Mensagem de saída mais antiga que `beforeId` ainda por sair na conversa (`pendente` ou
+       * `aguardando_limite`), criada a partir de `since`. O job `outbound` espera por ela para
+       * manter a ordem de criação; `since` limita quanto uma mensagem perdida pode segurar a fila.
+       */
+      olderSendable: async (conversationId: string, beforeId: string, since: Date) => {
+        const [row] = await db
+          .select({ id: messages.id, sendStatus: messages.sendStatus })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.conversationId, conversationId),
+              eq(messages.workspaceId, workspaceId),
+              eq(messages.direction, "out"),
+              inArray(messages.sendStatus, ["pendente", "aguardando_limite"]),
+              lt(messages.id, beforeId),
+              gte(messages.createdAt, since),
+            ),
+          )
+          .orderBy(asc(messages.id))
+          .limit(1);
+        return row ?? null;
+      },
+      /**
        * Grava a mensagem recebida do canal. Duplicata `(inbox_id, external_id)` → `null`, sem erro
        * (o canal pode reenviar a mesma mensagem).
        */

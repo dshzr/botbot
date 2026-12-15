@@ -21,14 +21,20 @@ export type PipelineWorkers = { close(): Promise<void> };
 export const INBOUND_CONCURRENCY = 4;
 
 /**
- * Sobe os workers do atendimento: `inbound` (turnos), `outbound` (entregas, uma por vez para
- * manter a ordem) e `conversation-timers` (volta automática), mais a assinatura dos eventos que
+ * Entregas em paralelo (padrão; `OUTBOUND_CONCURRENCY` no ambiente troca). A ordem não depende
+ * disto: a trava de envio da caixa e a espera pelas mensagens mais antigas da conversa garantem.
+ */
+export const OUTBOUND_CONCURRENCY = 10;
+
+/**
+ * Sobe os workers do atendimento: `inbound` (turnos), `outbound` (entregas; caixas diferentes em
+ * paralelo, uma por vez em cada caixa) e `conversation-timers` (volta automática), mais a assinatura dos eventos que
  * cancelam o turno quando uma pessoa assume a conversa.
  */
 export async function startPipelineWorkers(
   deps: PipelineDeps,
   valkeyUrl: string,
-  opts: { prefix?: string } = {},
+  opts: { prefix?: string; outboundConcurrency?: number } = {},
 ): Promise<PipelineWorkers> {
   const base = {
     connection: connectionFromUrl(valkeyUrl),
@@ -45,10 +51,7 @@ export async function startPipelineWorkers(
   const outbound = new Worker<OutboundJob>(
     OUTBOUND_QUEUE,
     (job, token) => processOutbound(deps, job, token),
-    {
-      ...base,
-      concurrency: 1,
-    },
+    { ...base, concurrency: opts.outboundConcurrency ?? OUTBOUND_CONCURRENCY },
   );
   const timers = new Worker<AutoReturnJob>(
     CONVERSATION_TIMERS_QUEUE,

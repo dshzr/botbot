@@ -87,6 +87,7 @@ const pipeline = await startPipelineWorkers(
     now: () => new Date(),
   },
   env.VALKEY_URL,
+  { outboundConcurrency: env.OUTBOUND_CONCURRENCY },
 );
 log.info("worker do atendimento no ar");
 // O E2E espera esta linha para começar (a fila `knowledge` e as do atendimento já estão de pé).

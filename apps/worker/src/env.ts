@@ -26,6 +26,8 @@ const EnvSchema = z
     /** Só para testes e desenvolvimento: aponta um `codex` falso. */
     CODEX_BIN: z.string().optional(),
     OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
+    /** Entregas em paralelo no worker `outbound` (caixas diferentes; uma por vez em cada caixa). */
+    OUTBOUND_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(10),
     /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
     EMBEDDINGS_FAKE: z
       .string()
