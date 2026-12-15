@@ -12,12 +12,23 @@ export {
   HTTP_TOOL_TIMEOUT_MIN_MS,
 } from "./connectors/limits.ts";
 export {
+  checkServerUrl,
+  listMcpTools,
+  MCP_LIST_TIMEOUT_MS,
+  type McpClientDeps,
+  McpConnectionError,
+  type McpSession,
+  McpSessionPool,
+} from "./connectors/mcp-client.ts";
+export { buildMcpTool, describeMcpContent, type McpToolDeps } from "./connectors/mcp-tool.ts";
+export {
   hostAllowed,
   renderJsonBody,
   renderUrlTemplate,
   TemplateVariableError,
 } from "./connectors/template.ts";
 export {
+  type ConnectorToolErrorCode,
   type HttpMethod,
   type HttpToolDef,
   type HttpToolErrorCode,
@@ -26,6 +37,12 @@ export {
   type HttpToolResult,
   type HttpToolSuccess,
   isHttpToolFailure,
+  type McpServerDef,
+  type McpToolDef,
+  type McpToolInfo,
+  type McpToolResult,
+  type McpToolSuccess,
+  type McpTransportKind,
 } from "./connectors/types.ts";
 export {
   bundledClaudeBin,
