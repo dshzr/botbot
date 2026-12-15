@@ -4,7 +4,9 @@ import type { MasterKeys } from "@botbot/core";
 import type { Db } from "@botbot/db";
 import type { FileStore } from "@botbot/files";
 import { type Embedder, workspaceEmbedder } from "@botbot/knowledge";
+import { createValkey, eventsChannel, subscribeEvents } from "@botbot/queue";
 import cors from "@fastify/cors";
+import websocket from "@fastify/websocket";
 import Fastify, {
   type FastifyError,
   type FastifyInstance,
@@ -14,6 +16,7 @@ import { createAuth } from "./auth.ts";
 import type { Env } from "./env.ts";
 import { createLogger } from "./logger.ts";
 import { sessionPlugin } from "./plugins/session.ts";
+import { createHub, type Hub } from "./realtime/hub.ts";
 import { attendantRoutes } from "./routes/attendants.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { embeddingRoutes } from "./routes/embedding.ts";
@@ -25,6 +28,7 @@ import { providerRoutes } from "./routes/providers.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { subscriptionRoutes } from "./routes/subscriptions.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
+import { wsRoutes } from "./routes/ws.ts";
 import type { Enqueue, UrlLookup } from "./services/knowledge.ts";
 import {
   createSubscriptionManager,
@@ -57,7 +61,28 @@ export type ServerDeps = {
   subscriptions?: SubscriptionManager;
   /** Troca a fábrica de provedores (testes). Padrão: `createProvider` do `@botbot/agent`. */
   createProvider?: typeof defaultCreateProvider;
+  /** Tempo real (WebSocket). Tudo opcional; os testes trocam o canal e encurtam os prazos. */
+  realtime?: {
+    /** Conexão base do Valkey (a inscrição usa `duplicate()`). Padrão: `VALKEY_URL`, aberta no primeiro socket. */
+    valkey?: Parameters<typeof subscribeEvents>[0];
+    /** Canal dos eventos (padrão `botbot:events`). */
+    eventsChannel?: string;
+    /** Intervalo do ping (padrão 25 s). */
+    pingMs?: number;
+    /** Prazo do quadro de auth do visitante (padrão 5 s). */
+    authTimeoutMs?: number;
+  };
 };
+
+/** Quadros recebidos de até 4 KB (ruling R-P); o painel não manda nada. */
+const WS_MAX_PAYLOAD = 4 * 1024;
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Hub de tempo real do processo (estatísticas usadas nos testes). */
+    realtime: Pick<Hub, "stats">;
+  }
+}
 
 /** Monta o servidor sem ler `process.env`: tudo chega por `deps`. */
 export function buildServer(deps: ServerDeps): FastifyInstance {
@@ -92,6 +117,15 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     origin: [env.WEB_URL],
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  });
+  // Antes da sessão: os ganchos do plugin precisam valer também para a recusa 401 do upgrade
+  // (senão o socket da recusa fica aberto e segura o encerramento da API).
+  app.register(websocket, {
+    options: { maxPayload: WS_MAX_PAYLOAD },
+    errorHandler: (err, socket, request) => {
+      request.log.debug({ errorType: err.name }, "erro no websocket");
+      socket.terminate();
+    },
   });
   app.register(sessionPlugin, { auth, db, webUrl: env.WEB_URL });
   app.register(authRoutes, { auth, env });
@@ -147,6 +181,37 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     ...(deps.urlLookup ? { lookup: deps.urlLookup } : {}),
   });
   app.register(embeddingRoutes, { db, enqueue: deps.enqueue, embedderFor });
+  const rt = deps.realtime ?? {};
+  let ownValkey: ReturnType<typeof createValkey> | null = null;
+  const hub = createHub({
+    db,
+    log: app.log,
+    ...(rt.pingMs !== undefined ? { pingMs: rt.pingMs } : {}),
+    subscribe: (handler) => {
+      if (!rt.valkey && !ownValkey) ownValkey = createValkey(env.VALKEY_URL);
+      const base = rt.valkey ?? ownValkey;
+      if (!base) throw new Error("Valkey indisponível");
+      return subscribeEvents(base, handler, rt.eventsChannel ?? eventsChannel(), (err) =>
+        app.log.warn(
+          { errorType: err instanceof Error ? err.name : typeof err },
+          "erro na inscrição de eventos",
+        ),
+      );
+    },
+  });
+  app.decorate("realtime", { stats: () => hub.stats() });
+  // Antes do `preClose` do @fastify/websocket (que fecha o resto sem código): os sockets do hub
+  // saem com 1001, depois a inscrição e o timer.
+  app.addHook("preClose", async () => {
+    await hub.close();
+    if (ownValkey) await ownValkey.quit().catch(() => ownValkey?.disconnect());
+  });
+  app.register(wsRoutes, {
+    db,
+    hub,
+    webUrl: env.WEB_URL,
+    ...(rt.authTimeoutMs !== undefined ? { authTimeoutMs: rt.authTimeoutMs } : {}),
+  });
   app.register(playgroundRoutes, {
     db,
     keys: deps.keys,

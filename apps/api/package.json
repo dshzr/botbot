@@ -21,10 +21,15 @@
     "@botbot/queue": "workspace:*",
     "@fastify/cors": "^11.4.3",
     "@fastify/multipart": "^10.1.10",
+    "@fastify/websocket": "^11.3.8",
     "better-auth": "^1.7.30",
     "fastify": "^5.12.9",
     "fastify-plugin": "^6.0.1",
     "pino": "^10.4.0",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2",
+    "ws": "^8.23.2"
   }
 }

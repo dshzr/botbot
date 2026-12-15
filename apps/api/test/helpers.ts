@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { loadMasterKeys } from "@botbot/core";
 import { useTestDb } from "@botbot/db/testing";
 import { createDiskStore } from "@botbot/files";
@@ -48,6 +49,20 @@ export class LogCapture extends Writable {
   }
 }
 
+/** URL do Valkey de desenvolvimento (testes que precisam de pub/sub usam canal com prefixo próprio). */
+export function valkeyUrl(): string {
+  if (!process.env.VALKEY_URL) {
+    try {
+      process.loadEnvFile(fileURLToPath(new URL("../../../.env", import.meta.url)));
+    } catch {
+      // sem .env: segue com o ambiente
+    }
+  }
+  const url = process.env.VALKEY_URL;
+  if (!url) throw new Error("VALKEY_URL não definida (rode `pnpm db:up` e confira o .env)");
+  return url;
+}
+
 /** Servidor com banco temporário próprio (um por arquivo de teste). */
 export function useTestServer(
   overrides: Partial<Env> = {},
@@ -60,6 +75,7 @@ export function useTestServer(
       | "enqueue"
       | "subscriptions"
       | "createProvider"
+      | "realtime"
     >
   > = {},
 ) {
