@@ -17,6 +17,7 @@ import type { RequestCtx } from "../../plugins/session.ts";
 import type { Identity } from "../bootstrap.ts";
 import { createOwnerInjector, type InternalSessions } from "../copilot-tools/inject.ts";
 import type { CopilotTool, CopilotToolCtx, CopilotToolResult } from "../copilot-tools/types.ts";
+import type { CopilotAccess } from "./access.ts";
 
 export type OwnerSession = { ctx: RequestCtx; identity: Identity };
 
@@ -38,6 +39,8 @@ export type CopilotRunnerDeps = {
   catalog: readonly CopilotTool[];
   buildProvider(workspaceId: string, providerId: string): Promise<BuiltProvider | null>;
   emit: CopilotEmit;
+  /** P8-12: ativação do Copiloto, conferida antes de cada ferramenta. */
+  access: CopilotAccess;
   maxToolCalls?: number;
   timeoutMs?: number;
 };
@@ -93,7 +96,16 @@ const FAILURE_TEXT: Record<string, string> = {
   limit: "Cheguei ao limite de ações deste turno. Peça para eu continuar, se quiser.",
 };
 
-type Running = { controller: AbortController };
+type Running = { controller: AbortController; workspaceId: string };
+
+const DEACTIVATED_RESULT = {
+  erro: "copiloto_desativado",
+  status: 401,
+  mensagem: "o dono desativou o Copiloto; encerre sem fazer mais nada",
+};
+/** Motivo do aborto quando o dono desativa o Copiloto com um turno rodando. */
+const DEACTIVATED_REASON = new Error("copiloto_desativado");
+const DEACTIVATED_TEXT = "O Copiloto foi desativado; o turno foi encerrado.";
 
 /**
  * Turnos do Copiloto (P8-9): um por conversa (`busy` em memória, por processo), Parar aborta,
@@ -103,6 +115,9 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
   const { db } = deps;
   const running = new Map<string, Running>();
   const byName = new Map(deps.catalog.map((t) => [t.name, t]));
+
+  const isActive = async (owner: OwnerSession) =>
+    (await deps.access.status(owner.ctx.workspaceId, owner.ctx.userId)).enabled;
 
   const emit = (workspaceId: string, type: Parameters<CopilotEmit>[1]["type"], payload: unknown) =>
     deps.emit(workspaceId, { type, payload });
@@ -162,6 +177,7 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
     toolCtx: CopilotToolCtx,
     threadId: string,
     messageId: string,
+    onDeactivated: () => void,
   ): CopilotRuntimeTool[] {
     const { workspaceId } = owner.ctx;
     const repo = scoped(db, workspaceId).copilot;
@@ -240,7 +256,17 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
       },
     };
 
-    return [...fromCatalog, ask, secret];
+    // P8-12: desativado no meio do turno → a próxima ferramenta recusa (401) e o turno acaba.
+    return [...fromCatalog, ask, secret].map((t) => ({
+      ...t,
+      execute: async (input, io) => {
+        if (!(await isActive(owner))) {
+          onDeactivated();
+          return DEACTIVATED_RESULT;
+        }
+        return t.execute(input, io);
+      },
+    }));
   }
 
   async function history(workspaceId: string, threadId: string, skip: string) {
@@ -268,6 +294,11 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
     const redact = (t: string) => redactSecret(t, built.secret);
     let status = "error";
     let toolCalls = 0;
+    let deactivated = false;
+    const onDeactivated = () => {
+      deactivated = true;
+      controller.abort(DEACTIVATED_REASON);
+    };
     try {
       const reply = await repo.messages.add(threadId, { role: "copiloto", text: "" });
       if (before) await before(injector.ctx, reply.id);
@@ -281,15 +312,16 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
           timezone: owner.identity.workspace.timezone,
         }),
         history: await history(workspaceId, threadId, reply.id),
-        tools: runtimeTools(owner, injector.ctx, threadId, reply.id),
+        tools: runtimeTools(owner, injector.ctx, threadId, reply.id, onDeactivated),
         signal: controller.signal,
         ...(deps.maxToolCalls !== undefined ? { maxToolCalls: deps.maxToolCalls } : {}),
         ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
         onText: (text) => emit(workspaceId, "copilot.delta", { threadId, text: redact(text) }),
       });
-      status = result.status;
+      deactivated ||= controller.signal.reason === DEACTIVATED_REASON;
+      status = deactivated ? "deactivated" : result.status;
       toolCalls = result.toolCalls;
-      const failure = FAILURE_TEXT[result.status];
+      const failure = deactivated ? DEACTIVATED_TEXT : FAILURE_TEXT[result.status];
       const notConnected = result.notConnected
         ? "A assinatura do provedor não está conectada. Conecte em Provedores e tente de novo."
         : null;
@@ -297,7 +329,7 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
         .filter((s) => s.trim())
         .join("\n\n");
       await repo.messages.setText(reply.id, text);
-      if (result.status === "aborted" || result.status === "timeout") {
+      if (deactivated || result.status === "aborted" || result.status === "timeout") {
         await repo.pending.cancelOpen(threadId);
       }
     } catch (err) {
@@ -315,10 +347,10 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
   }
 
   /** Reserva o lugar da conversa (síncrono: duas requisições juntas não passam). */
-  function reserve(threadId: string): AbortController | null {
+  function reserve(threadId: string, workspaceId: string): AbortController | null {
     if (running.has(threadId)) return null;
     const controller = new AbortController();
-    running.set(threadId, { controller });
+    running.set(threadId, { controller, workspaceId });
     return controller;
   }
 
@@ -330,7 +362,7 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
       threadId: string,
       req: TurnRequest,
     ): Promise<"ok" | "busy" | "provider_invalid"> {
-      const controller = reserve(threadId);
+      const controller = reserve(threadId, owner.ctx.workspaceId);
       if (!controller) return "busy";
       const { workspaceId } = owner.ctx;
       let started = false;
@@ -368,7 +400,7 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
     ): Promise<AnswerOutcome> {
       const { workspaceId } = owner.ctx;
       const repo = scoped(db, workspaceId).copilot;
-      const controller = reserve(threadId);
+      const controller = reserve(threadId, owner.ctx.workspaceId);
       if (!controller) return "busy";
       let started = false;
       try {
@@ -408,7 +440,9 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
           const tool = pending.tool ? byName.get(pending.tool) : undefined;
           before = async (toolCtx, messageId) => {
             let note: string;
-            if (!tool) {
+            if (!(await isActive(owner))) {
+              note = "O Copiloto foi desativado antes da ação confirmada; nada foi feito.";
+            } else if (!tool) {
               note = "A ação confirmada não está mais disponível; nada foi feito.";
             } else {
               const parsed = tool.inputSchema.safeParse(pending.args);
@@ -449,6 +483,13 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
       const cancelled = await scoped(db, workspaceId).copilot.pending.cancelOpen(threadId);
       if (!running.has(threadId) && cancelled.length > 0)
         emit(workspaceId, "copilot.done", { threadId });
+    },
+
+    /** Desativação (P8-12): aborta os turnos do workspace e cancela as pendências abertas. */
+    async stopWorkspace(workspaceId: string) {
+      for (const r of running.values()) {
+        if (r.workspaceId === workspaceId) r.controller.abort(DEACTIVATED_REASON);
+      }
     },
 
     /** Encerramento do servidor: aborta tudo. */

@@ -7,6 +7,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Env } from "../env.ts";
 import { isInternalRequest } from "../plugins/session.ts";
+import type { CopilotAccess } from "../services/copilot/access.ts";
 import {
   type BuiltProvider,
   type CopilotEmit,
@@ -47,6 +48,7 @@ export type CopilotRoutesOptions = {
   sessions: InternalSessions;
   catalog: readonly CopilotTool[];
   emit: CopilotEmit;
+  access: CopilotAccess;
   maxToolCalls?: number;
   timeoutMs?: number;
   /** Recebe o runner criado (testes esperam os turnos terminarem). */
@@ -156,6 +158,7 @@ export async function copilotRoutes(app: FastifyInstance, opts: CopilotRoutesOpt
     catalog: opts.catalog,
     buildProvider,
     emit: opts.emit,
+    access: opts.access,
     ...(opts.maxToolCalls !== undefined ? { maxToolCalls: opts.maxToolCalls } : {}),
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
   });
@@ -199,6 +202,34 @@ export async function copilotRoutes(app: FastifyInstance, opts: CopilotRoutesOpt
         parts: 20,
         fieldSize: MAX_TEXT * 4,
       },
+    });
+
+    // P8-12: ativação pelo dono (credencial interna `kind:"copilot"`, do T2).
+    const statusView = (st: { enabled: boolean; enabledAt: Date | null }) => ({
+      enabled: st.enabled,
+      enabledAt: st.enabledAt ? st.enabledAt.toISOString() : null,
+    });
+    scope.get("/api/copilot/status", async (request) =>
+      statusView(await opts.access.status(request.ctx.workspaceId, request.ctx.userId)),
+    );
+    scope.post("/api/copilot/enable", async (request) => {
+      await opts.access.enable(request.ctx.workspaceId, request.ctx.userId);
+      return { enabled: true };
+    });
+    scope.post("/api/copilot/disable", async (request) => {
+      await opts.access.disable(request.ctx.workspaceId, request.ctx.userId);
+      await runner.stopWorkspace(request.ctx.workspaceId);
+      return { enabled: false };
+    });
+
+    /** Conversas e turnos só com o Copiloto ativo (Parar e apagar continuam livres). */
+    const GATED = /^\/api\/copilot\/threads(?:\/[^/]+(?:\/(?:turn|answer))?)?$/;
+    scope.addHook("preHandler", async (request, reply) => {
+      if (reply.sent) return;
+      const route = request.routeOptions.url ?? "";
+      if (!GATED.test(route) || request.method === "DELETE") return;
+      const st = await opts.access.status(request.ctx.workspaceId, request.ctx.userId);
+      if (!st.enabled) return reply.code(409).send({ error: "copiloto_desativado" });
     });
 
     scope.get("/api/copilot/threads", async (request) => {

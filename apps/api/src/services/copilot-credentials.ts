@@ -6,6 +6,7 @@ import {
   scoped,
   touchCopilotCredential,
 } from "@botbot/db";
+import type { CopilotAccess } from "./copilot/access.ts";
 
 /** Prefixo das credenciais de turno: facilita achar (e varrer) o valor em textos e logs. */
 export const COPILOT_TOKEN_PREFIX = "bb_cop_";
@@ -52,6 +53,17 @@ export function copilotCredentials(db: Db, workspaceId: string) {
     },
     async revokeTurn(id: string) {
       return (await repo().revokeTurn(id)) !== null;
+    },
+  };
+}
+
+/** Adaptador do contrato `CopilotAccess` (T1) para a ativação no banco (T2). */
+export function dbCopilotAccess(db: Db): CopilotAccess {
+  return {
+    status: (w, u) => copilotCredentials(db, w).status(u),
+    enable: (w, u) => copilotCredentials(db, w).enable(u),
+    disable: async (w, u) => {
+      await copilotCredentials(db, w).disable(u);
     },
   };
 }

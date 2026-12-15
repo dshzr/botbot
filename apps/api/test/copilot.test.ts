@@ -11,6 +11,7 @@ import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { z } from "zod";
+import { memoryCopilotAccess } from "../src/services/copilot/access.ts";
 import type { CopilotRunner } from "../src/services/copilot/runner.ts";
 import { createInternalSessions } from "../src/services/copilot-tools/inject.ts";
 import { type CopilotTool, defineCopilotTool } from "../src/services/copilot-tools/types.ts";
@@ -138,6 +139,7 @@ afterAll(async () => {
 
 const sessions = createInternalSessions();
 let runner: CopilotRunner;
+const access = memoryCopilotAccess();
 const s = useTestServer(
   {},
   {
@@ -146,6 +148,7 @@ const s = useTestServer(
     copilot: {
       catalog,
       sessions,
+      access,
       timeoutMs: 5_000,
       onRunner: (r) => {
         runner = r;
@@ -241,6 +244,67 @@ async function panel() {
   return { ws, frames, raw };
 }
 
+describe("Copiloto: ativação (P8-12)", () => {
+  it("começa desativado; conversas dão 409 até o dono ativar", async () => {
+    const st = await req({ method: "GET", url: "/api/copilot/status" });
+    expect(st.json()).toEqual({ enabled: false, enabledAt: null });
+    const blocked = await req({ method: "POST", url: "/api/copilot/threads", payload: {} });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json()).toEqual({ error: "copiloto_desativado" });
+    const on = await req({ method: "POST", url: "/api/copilot/enable", payload: {} });
+    expect(on.json()).toEqual({ enabled: true });
+    const after = await req({ method: "GET", url: "/api/copilot/status" });
+    expect(after.json()).toMatchObject({ enabled: true, enabledAt: expect.any(String) });
+  });
+
+  it("credencial revogada no meio do turno: a próxima ferramenta dá 401 e o turno acaba com aviso", async () => {
+    reset();
+    const id = await newThread();
+    script.push(async (r) => {
+      // Simula a credencial revogada por fora (outra aba, ou o T2 no banco) sem abortar o turno.
+      await access.disable(o.workspaceId(), o.userId());
+      return call([["listar_atendentes", {}]], "não devia aparecer")(r);
+    });
+    try {
+      await turn(id, "lista");
+      await runner.idle();
+      expect(ran).toEqual([]);
+      const results = prompts.filter((p) => p.includes("copiloto_desativado"));
+      expect(results).toHaveLength(1);
+      expect(JSON.parse(results[0] ?? "{}")).toMatchObject({
+        erro: "copiloto_desativado",
+        status: 401,
+      });
+      expect((await req({ method: "GET", url: "/api/copilot/threads" })).statusCode).toBe(409);
+    } finally {
+      await access.enable(o.workspaceId(), o.userId());
+    }
+    const last = (await thread(id)).messages.at(-1);
+    expect(last?.text).toBe("O Copiloto foi desativado; o turno foi encerrado.");
+  });
+
+  it("desativar aborta o turno que está rodando", async () => {
+    reset();
+    const id = await newThread();
+    script.push(slow);
+    await turn(id, "demora");
+    try {
+      const off = await req({ method: "POST", url: "/api/copilot/disable", payload: {} });
+      expect(off.json()).toEqual({ enabled: false });
+      await runner.idle();
+      expect((await req({ method: "GET", url: "/api/copilot/status" })).json()).toEqual({
+        enabled: false,
+        enabledAt: null,
+      });
+    } finally {
+      await req({ method: "POST", url: "/api/copilot/enable", payload: {} });
+    }
+    expect((await thread(id)).messages.at(-1)?.text).toBe(
+      "O Copiloto foi desativado; o turno foi encerrado.",
+    );
+  });
+});
+
 describe("Copiloto: só o dono", () => {
   it("quem não é dono recebe 403 em todas as rotas", async () => {
     const id = await newThread();
@@ -251,6 +315,9 @@ describe("Copiloto: só o dono", () => {
       .where(eq(memberships.userId, o.userId()));
     try {
       const calls: InjectOptions[] = [
+        { method: "GET", url: "/api/copilot/status" },
+        { method: "POST", url: "/api/copilot/enable", payload: {} },
+        { method: "POST", url: "/api/copilot/disable", payload: {} },
         { method: "GET", url: "/api/copilot/threads" },
         { method: "POST", url: "/api/copilot/threads", payload: {} },
         { method: "GET", url: `/api/copilot/threads/${id}` },

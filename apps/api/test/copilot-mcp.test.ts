@@ -3,11 +3,12 @@ import { memberships, scoped, sql, user } from "@botbot/db";
 import { makeWorkspace } from "@botbot/db/testing";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { InjectOptions } from "fastify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { MCP_PATH } from "../src/routes/mcp.ts";
 import { copilotCredentials } from "../src/services/copilot-credentials.ts";
 import { createInternalSessions } from "../src/services/copilot-tools/inject.ts";
-import { useOwner, useTestServer } from "./helpers.ts";
+import { useOwner, useTestServer, WEB_URL } from "./helpers.ts";
 
 const RATE = 40;
 const sessions = createInternalSessions();
@@ -211,5 +212,28 @@ describe("MCP interno do Botbot", () => {
     }
     expect(s.logs.text).not.toContain("bb_cop_");
     expect(sessions.size()).toBe(0);
+  });
+});
+
+describe("ativação pelas rotas do Copiloto (T1) usa a credencial do banco (T2)", () => {
+  const req = (opts: InjectOptions) =>
+    o.req(s.app(), { ...opts, headers: { origin: WEB_URL, ...opts.headers } });
+
+  it("enable/status/disable passam pelo banco e o disable derruba o MCP na hora", async () => {
+    const on = await req({ method: "POST", url: "/api/copilot/enable", payload: {} });
+    expect(on.json()).toEqual({ enabled: true });
+    expect(await creds().status(o.userId())).toMatchObject({ enabled: true });
+    const st = await req({ method: "GET", url: "/api/copilot/status" });
+    expect(st.json()).toMatchObject({ enabled: true, enabledAt: expect.any(String) });
+
+    const turn = await creds().issueTurn(o.userId());
+    if (!turn) throw new Error("sem ativação");
+    expect((await raw(turn.token, listBody)).status).toBe(200);
+
+    const off = await req({ method: "POST", url: "/api/copilot/disable", payload: {} });
+    expect(off.json()).toEqual({ enabled: false });
+    expect(await creds().status(o.userId())).toEqual({ enabled: false, enabledAt: null });
+    expect((await raw(turn.token, listBody)).status).toBe(401);
+    expect(await creds().issueTurn(o.userId())).toBeNull();
   });
 });
