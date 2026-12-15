@@ -1,6 +1,21 @@
 // Operadores do drizzle reexportados: quem consome usa a mesma instância do pacote (o pnpm
 // pode instalar cópias do drizzle-orm com peers diferentes, que não se misturam nos tipos).
-export { and, asc, count, desc, eq, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+export {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 export { createDb, type Db, type DbExecutor } from "./client.ts";
 export { newId } from "./ids.ts";
 export { migrationsFolder, runMigrations } from "./migrate.ts";

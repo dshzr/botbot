@@ -16,6 +16,15 @@ const EnvSchema = z
       .string()
       .default("./.data/files")
       .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
+    /** Raiz dos dados (as credenciais das assinaturas ficam aqui); a mesma da API. */
+    BOTBOT_DATA_DIR: z
+      .string()
+      .default("./.data")
+      .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
+    /** Só para testes e desenvolvimento: aponta um `claude` falso. */
+    CLAUDE_BIN: z.string().optional(),
+    /** Só para testes e desenvolvimento: aponta um `codex` falso. */
+    CODEX_BIN: z.string().optional(),
     OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
     /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
     EMBEDDINGS_FAKE: z
@@ -24,6 +33,11 @@ const EnvSchema = z
       .transform((v) => v === "1"),
   })
   .superRefine((env, ctx) => {
+    for (const key of ["CLAUDE_BIN", "CODEX_BIN"] as const) {
+      if (env[key] && env.NODE_ENV === "production") {
+        ctx.addIssue({ code: "custom", path: [key], message: "não é aceito em produção" });
+      }
+    }
     if (env.EMBEDDINGS_FAKE && env.NODE_ENV !== "test") {
       ctx.addIssue({
         code: "custom",

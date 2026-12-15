@@ -25,6 +25,14 @@ describe("env do worker", () => {
     expect(isAbsolute(env.FILES_DIR)).toBe(true);
     expect(env.FILES_DIR.endsWith("/.data/files")).toBe(true);
     expect(env.EMBEDDINGS_FAKE).toBe(false);
+    expect(env.BOTBOT_DATA_DIR.endsWith("/.data")).toBe(true);
+  });
+
+  it("recusa binários falsos das assinaturas em produção", () => {
+    expect(() => loadEnv({ ...base, NODE_ENV: "production", CLAUDE_BIN: "/tmp/x" })).toThrow(
+      /CLAUDE_BIN/,
+    );
+    expect(loadEnv({ ...base, CODEX_BIN: "/tmp/x" }).CODEX_BIN).toBe("/tmp/x");
   });
 
   it("lista o que falta", () => {

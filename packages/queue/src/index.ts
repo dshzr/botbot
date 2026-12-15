@@ -97,3 +97,36 @@ export async function enqueueKnowledge(
     adding.catch(() => {});
   }
 }
+
+export {
+  type BotbotEvent,
+  createValkey,
+  DEFAULT_EVENTS_CHANNEL,
+  EVENT_TYPES,
+  type EventType,
+  eventsChannel,
+  publishEvent,
+  subscribeEvents,
+} from "./events.ts";
+export {
+  type AutoReturnJob,
+  AutoReturnJobSchema,
+  CONVERSATION_TIMERS_QUEUE,
+  closePipelineQueues,
+  createPipelineQueues,
+  enqueueInbound,
+  enqueueOutbound,
+  INBOUND_QUEUE,
+  type InboundJob,
+  InboundJobSchema,
+  type InboundQueue,
+  OUTBOUND_ATTEMPTS,
+  OUTBOUND_BACKOFF_MS,
+  OUTBOUND_QUEUE,
+  type OutboundJob,
+  OutboundJobSchema,
+  type OutboundQueue,
+  type PipelineQueues,
+  scheduleAutoReturn,
+  type TimersQueue,
+} from "./pipeline.ts";

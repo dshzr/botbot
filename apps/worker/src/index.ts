@@ -1,25 +1,48 @@
-import { createGuardedFetch } from "@botbot/agent";
+import { createGuardedFetch, createProvider } from "@botbot/agent";
+import { defaultChannelRegistry, registerChannel, webChannel } from "@botbot/channels";
 import { loadMasterKeys } from "@botbot/core";
 import { createDb } from "@botbot/db";
 import { createDiskStore } from "@botbot/files";
-import { createKnowledgeQueue } from "@botbot/queue";
+import {
+  closePipelineQueues,
+  createKnowledgeQueue,
+  createPipelineQueues,
+  createValkey,
+  eventsChannel,
+} from "@botbot/queue";
 import { loadEnv } from "./env.ts";
 import { createLogger } from "./logger.ts";
+import { DEFAULT_TIMING } from "./pipeline/deps.ts";
+import { createTurnAborts } from "./pipeline/events.ts";
+import { startPipelineWorkers } from "./pipeline/workers.ts";
 import { startWorker } from "./worker.ts";
 
-// Entrada do processo: valida o ambiente, sobe o worker da fila `knowledge` e espera o SIGTERM.
+/** Prefixo das travas de conversa no Valkey. */
+const LOCK_PREFIX = "botbot:lock";
+
+// Entrada do processo: valida o ambiente, sobe o worker da fila `knowledge` e os do atendimento
+// (`inbound`, `outbound`, `conversation-timers`) e espera o SIGTERM.
 const env = loadEnv();
 const log = createLogger(env);
 const db = createDb(env.DATABASE_URL);
+const files = createDiskStore(env.FILES_DIR);
+const keys = loadMasterKeys(process.env);
 const queue = createKnowledgeQueue(env.VALKEY_URL);
+const pipelineQueues = createPipelineQueues(env.VALKEY_URL);
+const valkey = createValkey(env.VALKEY_URL);
+valkey.on("error", (err) => log.error({ errorType: err.name }, "erro na conexão do Valkey"));
+
+// Widget e página pública: a resposta chega ao visitante pelo WebSocket (evento da mensagem).
+registerChannel(webChannel("widget"));
+registerChannel(webChannel("pagina_publica"));
 
 const worker = startWorker(
   {
     db,
-    files: createDiskStore(env.FILES_DIR),
+    files,
     // Páginas do dono: bloqueia também rede privada e loopback.
     fetchImpl: createGuardedFetch({ allowPrivate: false }),
-    keys: loadMasterKeys(process.env),
+    keys,
     queue,
     log,
     nodeEnv: env.NODE_ENV,
@@ -29,14 +52,46 @@ const worker = startWorker(
   env.VALKEY_URL,
 );
 queue.on("error", (err) => log.error({ errorType: err.name }, "erro na fila"));
+
+const pipeline = await startPipelineWorkers(
+  {
+    db,
+    files,
+    keys,
+    log,
+    nodeEnv: env.NODE_ENV,
+    ollamaUrl: env.OLLAMA_URL,
+    embeddingsFake: env.EMBEDDINGS_FAKE,
+    valkey,
+    queues: pipelineQueues,
+    channels: defaultChannelRegistry(),
+    createProvider,
+    providerOptions: {
+      nodeEnv: env.NODE_ENV,
+      dataDir: env.BOTBOT_DATA_DIR,
+      ...(env.CLAUDE_BIN ? { claudeBin: env.CLAUDE_BIN } : {}),
+      ...(env.CODEX_BIN ? { codexBin: env.CODEX_BIN } : {}),
+    },
+    eventsChannel: eventsChannel(),
+    lockPrefix: LOCK_PREFIX,
+    timing: DEFAULT_TIMING,
+    aborts: createTurnAborts(),
+    now: () => new Date(),
+  },
+  env.VALKEY_URL,
+);
+log.info("worker do atendimento no ar");
+// O E2E espera esta linha para começar (a fila `knowledge` e as do atendimento já estão de pé).
 log.info("worker de conhecimento no ar");
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     // `close()` espera os jobs em andamento terminarem.
     try {
+      await pipeline.close();
       await worker.close();
-      await queue.close();
+      await Promise.all([queue.close(), closePipelineQueues(pipelineQueues)]);
+      await valkey.quit();
       await db.close();
       process.exit(0);
     } catch (err) {

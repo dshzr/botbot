@@ -1,4 +1,20 @@
-import { and, asc, desc, eq, ilike, inArray, isNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { DbExecutor } from "./client.ts";
 import { aiModelsCache, aiProviders } from "./schema/ai.ts";
 import { attendants, attendantVersions } from "./schema/attendants.ts";
@@ -1145,7 +1161,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
       setState: async (
         id: string,
         state: ConversationState,
-        opts: { handoffReason?: string | null } = {},
+        opts: { handoffReason?: string | null; ifState?: ConversationState } = {},
       ) => {
         const now = new Date();
         const [row] = await db
@@ -1156,9 +1172,53 @@ export function scoped(db: DbExecutor, workspaceId: string) {
             ...(opts.handoffReason !== undefined ? { handoffReason: opts.handoffReason } : {}),
             updatedAt: now,
           })
-          .where(and(eq(conversations.id, id), eq(conversations.workspaceId, workspaceId)))
+          .where(
+            and(
+              eq(conversations.id, id),
+              eq(conversations.workspaceId, workspaceId),
+              // `ifState`: só muda se ainda estiver nesse estado (null = mudou antes).
+              opts.ifState ? eq(conversations.state, opts.ifState) : undefined,
+            ),
+          )
           .returning();
         return row ?? null;
+      },
+      /** Última conversa encerrada do contato (fora `excludeId`), para o resumo da anterior. */
+      previousFor: async (contactId: string, excludeId?: string) => {
+        const [row] = await db
+          .select()
+          .from(conversations)
+          .where(
+            and(
+              eq(conversations.contactId, contactId),
+              eq(conversations.workspaceId, workspaceId),
+              eq(conversations.state, "encerrada"),
+              excludeId ? ne(conversations.id, excludeId) : undefined,
+            ),
+          )
+          .orderBy(desc(conversations.createdAt), desc(conversations.id))
+          .limit(1);
+        return row ?? null;
+      },
+      /**
+       * Reserva o aviso de fora do horário: grava `out_of_hours_sent_at = at` só se nunca foi
+       * enviado ou se o último tem mais de `minGapMs`. Atômico: dois jobs ao mesmo tempo não
+       * mandam dois avisos. `true` = quem chamou deve enviar.
+       */
+      claimOutOfHours: async (id: string, at: Date, minGapMs: number) => {
+        const limit = new Date(at.getTime() - minGapMs);
+        const rows = await db
+          .update(conversations)
+          .set({ outOfHoursSentAt: at, updatedAt: new Date() })
+          .where(
+            and(
+              eq(conversations.id, id),
+              eq(conversations.workspaceId, workspaceId),
+              or(isNull(conversations.outOfHoursSentAt), lt(conversations.outOfHoursSentAt, limit)),
+            ),
+          )
+          .returning({ id: conversations.id });
+        return rows.length > 0;
       },
       /** Nova atividade: quem falou por último e quando. */
       touch: async (id: string, from: MessageFrom, at: Date = new Date()) => {
@@ -1187,6 +1247,75 @@ export function scoped(db: DbExecutor, workspaceId: string) {
     },
 
     messages: {
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(messages)
+          .where(and(eq(messages.id, id), eq(messages.workspaceId, workspaceId)));
+        return row ?? null;
+      },
+      /** Mensagem da caixa pelo id externo do canal (detecta reenvio antes de abrir conversa). */
+      findByExternalId: async (inboxId: string, externalId: string) => {
+        const [row] = await db
+          .select()
+          .from(messages)
+          .where(
+            and(
+              eq(messages.inboxId, inboxId),
+              eq(messages.externalId, externalId),
+              eq(messages.workspaceId, workspaceId),
+            ),
+          );
+        return row ?? null;
+      },
+      /**
+       * Respostas do bot já enviadas ao contato (em qualquer conversa dele) desde `since`: base do
+       * limite `maxMessagesPerContactPerHour`. `excludeId` tira a própria mensagem da conta.
+       */
+      countBotRepliesSince: async (
+        contactId: string,
+        since: Date,
+        opts: { excludeId?: string } = {},
+      ) => {
+        const [row] = await db
+          .select({ n: count() })
+          .from(messages)
+          .innerJoin(
+            conversations,
+            and(
+              eq(conversations.id, messages.conversationId),
+              eq(conversations.workspaceId, workspaceId),
+            ),
+          )
+          .where(
+            and(
+              eq(messages.workspaceId, workspaceId),
+              eq(conversations.contactId, contactId),
+              eq(messages.direction, "out"),
+              eq(messages.author, "bot"),
+              eq(messages.sendStatus, "enviada"),
+              gte(messages.createdAt, since),
+              opts.excludeId ? ne(messages.id, opts.excludeId) : undefined,
+            ),
+          );
+        return row?.n ?? 0;
+      },
+      /** Mensagens do contato depois de `afterId` (ids v7 são ordenados pelo tempo). */
+      hasInboundAfter: async (conversationId: string, afterId: string) => {
+        const [row] = await db
+          .select({ id: messages.id })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.conversationId, conversationId),
+              eq(messages.workspaceId, workspaceId),
+              eq(messages.direction, "in"),
+              gt(messages.id, afterId),
+            ),
+          )
+          .limit(1);
+        return row !== undefined;
+      },
       /**
        * Grava a mensagem recebida do canal. Duplicata `(inbox_id, external_id)` → `null`, sem erro
        * (o canal pode reenviar a mesma mensagem).

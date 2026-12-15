@@ -14,16 +14,21 @@
   },
   "dependencies": {
     "@botbot/agent": "workspace:*",
+    "@botbot/channels": "workspace:*",
     "@botbot/core": "workspace:*",
     "@botbot/db": "workspace:*",
     "@botbot/files": "workspace:*",
     "@botbot/knowledge": "workspace:*",
     "@botbot/queue": "workspace:*",
     "bullmq": "^5",
+    "ioredis": "5.11.1",
     "pino": "^10.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "pdf-lib": "1.17.1"
+  },
+  "exports": {
+    "./ingest": "./src/pipeline/ingest.ts"
   }
 }
