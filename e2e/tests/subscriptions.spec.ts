@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { signIn } from "../owner.ts";
@@ -23,6 +23,22 @@ const saveButton = (page: Page) =>
 const conversation = (page: Page) => page.getByRole("log", { name: "Conversa" });
 const stepsPanel = (page: Page) => page.getByRole("complementary", { name: "Passos do atendente" });
 
+/** Pids dos logins do CLI falso do Claude (ele grava cada um em `claude-login.pids`). */
+function claudeLoginPids(): number[] {
+  const file = join(E2E_FAKE_CLI_DIR, "claude-login.pids");
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number);
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function acceptRisk(page: Page) {
   const risk = page.getByRole("dialog", { name: "Antes de conectar" });
   await expect(risk).toContainText(RISK_TEXT);
@@ -46,6 +62,9 @@ test("conecta a conta do Claude, usa o modelo da assinatura e desconecta", async
   const claude = card(page, "Conta do Claude");
   await expect(claude).toContainText("Não conectada");
   await expect(card(page, "Conta do ChatGPT")).toContainText("Não conectada");
+  // A versão do CLI aparece desde o primeiro acesso, antes do aviso de risco.
+  await expect(claude).toContainText("2.1.347");
+  await expect(card(page, "Conta do ChatGPT")).toContainText("codex-cli 0.177.4");
 
   // Primeiro Conectar → aviso de risco com confirmação → diálogo de login.
   await claude.getByRole("button", { name: "Conectar" }).click();
@@ -91,6 +110,8 @@ test("conecta a conta do Claude, usa o modelo da assinatura e desconecta", async
   const confirm = page.getByRole("dialog", { name: "Desconectar a conta do Claude?" });
   await confirm.getByRole("button", { name: "Desconectar" }).click();
   await expect(claude).toContainText("Não conectada");
+  // Sem provedor no banco, a versão continua no cartão.
+  await expect(claude).toContainText("2.1.347");
 
   await page.goto(`/atendentes/${attendant.id}`);
   await page
@@ -119,6 +140,31 @@ test("código errado mostra o erro e deixa começar de novo", async ({ page }) =
   await expect(login.getByRole("alert")).toHaveCount(0);
   await login.getByRole("button", { name: "Cancelar" }).click();
   await expect(login).toBeHidden();
+  await expect(claude).toContainText("Não conectada");
+});
+
+test("cancelar o login encerra o processo do CLI na API", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/configuracoes/provedores");
+  const claude = card(page, "Conta do Claude");
+  await expect(claude).toContainText("Não conectada");
+  const before = new Set(claudeLoginPids());
+
+  await claude.getByRole("button", { name: "Conectar" }).click();
+  // O teste anterior já aceitou o aviso (o provedor continua no banco); rodando sozinho, ele aparece.
+  const risk = page.getByRole("dialog", { name: "Antes de conectar" });
+  const login = page.getByRole("dialog", { name: "Conectar a conta do Claude" });
+  await expect(risk.or(login)).toBeVisible();
+  if (await risk.isVisible()) await acceptRisk(page);
+  await expect(login.getByRole("link", { name: /Abrir a página de login/ })).toBeVisible();
+  const started = claudeLoginPids().filter((pid) => !before.has(pid));
+  expect(started.length).toBeGreaterThan(0);
+  expect(started.some(alive)).toBe(true);
+
+  await login.getByRole("button", { name: "Cancelar" }).click();
+  await expect(login).toBeHidden();
+  // O DELETE do login mata o processo do CLI (sem esperar os 10 min do tempo limite).
+  await expect.poll(() => started.filter(alive).length, { timeout: 10_000 }).toBe(0);
   await expect(claude).toContainText("Não conectada");
 });
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { ExternalLink, LoaderCircle, RotateCcw, TriangleAlert } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,13 +14,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, errorMessage } from "@/lib/api";
 import { loginErrorMessage, loginNeedsRestart, type Subscription } from "@/lib/providers";
+import {
+  cancelLogin,
+  createLoginSession,
+  type LoginSession,
+  type LoginStart,
+} from "@/lib/subscription-login";
 
 /** Intervalo da consulta do status do login. */
 export const LOGIN_POLL_MS = 2000;
 
-type LoginStart = { loginId: string; url: string; userCode: string | null; needsCode: boolean };
 type LoginState = { state: "aguardando" | "conectado" | "erro" | "expirado"; error: string | null };
 
 type View =
@@ -30,7 +36,8 @@ type View =
 /**
  * Login da assinatura: começa o login no servidor (o CLI oficial), mostra o link (nova aba), o
  * código de dispositivo (ChatGPT) e o campo do código colado (Claude). Consulta o status a cada
- * 2 s até conectar; fechar o diálogo ou desmontar para a consulta.
+ * 2 s até conectar. Fechar, cancelar, recomeçar ou desmontar para a consulta e cancela o login
+ * em andamento no servidor (o processo do CLI morre na hora).
  */
 export function SubscriptionLoginDialog({
   subscription,
@@ -50,25 +57,35 @@ export function SubscriptionLoginDialog({
   const [sending, setSending] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
 
-  // Começa (ou recomeça) o login a cada abertura e a cada "Começar de novo".
+  const sessionRef = useRef<LoginSession<LoginStart> | null>(null);
+
+  // Começa (ou recomeça) o login a cada abertura e a cada "Começar de novo". A limpeza (fechar,
+  // recomeçar, desmontar) cancela o login, mesmo se o POST só responder depois.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` força um login novo.
   useEffect(() => {
     if (!open) return;
-    let alive = true;
     setView({ step: "starting" });
     setCode("");
     setCodeError(null);
-    apiFetch<LoginStart>(`/api/subscriptions/${param}/login`, { method: "POST", body: {} })
-      .then((login) => {
-        if (alive) setView({ step: "waiting", login });
-      })
-      .catch((err: unknown) => {
-        if (alive) {
+    const session = createLoginSession<LoginStart>(
+      () => apiFetch<LoginStart>(`/api/subscriptions/${param}/login`, { method: "POST", body: {} }),
+      (loginId) => cancelLogin(param, loginId),
+      (err) => toast.error(`Não foi possível cancelar o login: ${errorMessage(err)}`),
+    );
+    sessionRef.current = session;
+    session.started.then(
+      (login) => {
+        if (!session.closed) setView({ step: "waiting", login });
+      },
+      (err: unknown) => {
+        if (!session.closed) {
           setView({ step: "failed", message: loginErrorMessage(err), login: null, restart: true });
         }
-      });
+      },
+    );
     return () => {
-      alive = false;
+      session.close();
+      if (sessionRef.current === session) sessionRef.current = null;
     };
   }, [open, param, attempt]);
 
@@ -88,9 +105,12 @@ export function SubscriptionLoginDialog({
         if (!alive) return;
         if (s.state === "conectado") {
           alive = false;
+          // O servidor já encerrou o login: fechar não cancela nada.
+          sessionRef.current?.markDone();
           onConnected();
         } else if (s.state !== "aguardando") {
           alive = false;
+          sessionRef.current?.markDone();
           setView({
             step: "failed",
             message: s.error ?? "O login não foi concluído. Tente de novo.",
@@ -101,6 +121,7 @@ export function SubscriptionLoginDialog({
       } catch (err) {
         if (alive && loginNeedsRestart(err)) {
           alive = false;
+          sessionRef.current?.markDone();
           setView({ step: "failed", message: loginErrorMessage(err), login, restart: true });
         }
         // Outras falhas (rede): tenta de novo na próxima volta.
@@ -133,6 +154,7 @@ export function SubscriptionLoginDialog({
       });
     } catch (err) {
       if (loginNeedsRestart(err)) {
+        sessionRef.current?.markDone();
         setView({ step: "failed", message: loginErrorMessage(err), login, restart: true });
       } else {
         setCodeError(loginErrorMessage(err));

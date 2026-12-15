@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { ApiError, errorMessage } from "./api";
 import {
   buildProviderPatch,
+  cliVersionLabel,
   isSubscriptionKind,
   loginErrorMessage,
   loginNeedsRestart,
   type Provider,
   providerOptionLabel,
-  subscriptionFor,
+  type SubscriptionInfo,
   subscriptionStatus,
 } from "./providers";
 
@@ -105,6 +106,16 @@ const claudeSub: Provider = {
   riskAcknowledgedAt: "2026-12-14T00:00:00Z",
 };
 
+const claudeInfo: SubscriptionInfo = {
+  kind: "claude",
+  providerId: "p9",
+  status: "connected",
+  account: "conta@example.com",
+  cliVersion: "2.1.347 (Claude Code)",
+  riskAcknowledgedAt: "2026-12-14T00:00:00Z",
+  lastError: null,
+};
+
 describe("assinaturas (cartões da tela Provedores)", () => {
   it("reconhece os tipos de assinatura", () => {
     expect(isSubscriptionKind("claude_subscription")).toBe(true);
@@ -112,14 +123,9 @@ describe("assinaturas (cartões da tela Provedores)", () => {
     expect(isSubscriptionKind("openrouter")).toBe(false);
   });
 
-  it("acha o provedor da assinatura na lista", () => {
-    expect(subscriptionFor([base, claudeSub], "claude")).toBe(claudeSub);
-    expect(subscriptionFor([base, claudeSub], "chatgpt")).toBeNull();
-  });
-
-  it("status: sem provedor ou nao_conectado → Não conectada", () => {
+  it("status: carregando, sem info ou not_connected → Não conectada", () => {
     expect(subscriptionStatus(null)).toEqual({ tone: "off", label: "Não conectada", detail: null });
-    expect(subscriptionStatus({ ...claudeSub, status: "nao_conectado", account: null })).toEqual({
+    expect(subscriptionStatus({ ...claudeInfo, status: "not_connected", account: null })).toEqual({
       tone: "off",
       label: "Não conectada",
       detail: null,
@@ -127,21 +133,30 @@ describe("assinaturas (cartões da tela Provedores)", () => {
   });
 
   it("status: conectada com conta (Claude) ou sem conta (ChatGPT)", () => {
-    expect(subscriptionStatus(claudeSub).label).toBe("Conectada como conta@example.com");
-    expect(subscriptionStatus(claudeSub).tone).toBe("ok");
-    expect(
-      subscriptionStatus({ ...claudeSub, kind: "chatgpt_subscription", account: null }).label,
-    ).toBe("Conectada");
+    expect(subscriptionStatus(claudeInfo).label).toBe("Conectada como conta@example.com");
+    expect(subscriptionStatus(claudeInfo).tone).toBe("ok");
+    expect(subscriptionStatus({ ...claudeInfo, kind: "chatgpt", account: null }).label).toBe(
+      "Conectada",
+    );
   });
 
   it("status: erro mostra o último erro do banco", () => {
     expect(
       subscriptionStatus({
-        ...claudeSub,
-        status: "erro",
+        ...claudeInfo,
+        status: "error",
         lastError: "A conta do Claude não está conectada",
       }),
     ).toEqual({ tone: "error", label: "Erro", detail: "A conta do Claude não está conectada" });
+  });
+
+  it("versão do CLI: mostra a versão, 'Versão indisponível' quando null, nada enquanto carrega", () => {
+    expect(cliVersionLabel(claudeInfo)).toBe("Versão do CLI 2.1.347 (Claude Code)");
+    expect(cliVersionLabel({ ...claudeInfo, status: "not_connected", providerId: null })).toBe(
+      "Versão do CLI 2.1.347 (Claude Code)",
+    );
+    expect(cliVersionLabel({ ...claudeInfo, cliVersion: null })).toBe("Versão indisponível");
+    expect(cliVersionLabel(null)).toBeNull();
   });
 
   it("rótulo do provedor nos seletores marca a assinatura", () => {

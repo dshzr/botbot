@@ -51,11 +51,17 @@ export function kindLabel(kind: string): string {
   return PROVIDER_KINDS.find((k) => k.kind === kind)?.label ?? kind;
 }
 
-/** Provedor da assinatura no workspace (existe depois do aviso de risco), ou `null`. */
-export function subscriptionFor(providers: Provider[], param: SubscriptionParam): Provider | null {
-  const sub = SUBSCRIPTIONS.find((s) => s.param === param);
-  return providers.find((p) => p.kind === sub?.kind) ?? null;
-}
+/** `GET /api/subscriptions/:kind`: existe com ou sem provedor no banco. */
+export type SubscriptionInfo = {
+  kind: SubscriptionParam;
+  providerId: string | null;
+  status: "not_connected" | "connected" | "error";
+  /** No ChatGPT sempre `null`. */
+  account: string | null;
+  cliVersion: string | null;
+  riskAcknowledgedAt: string | null;
+  lastError: string | null;
+};
 
 export type SubscriptionStatusView = {
   tone: "ok" | "off" | "error";
@@ -64,19 +70,25 @@ export type SubscriptionStatusView = {
   detail: string | null;
 };
 
-/** Status do cartão: Não conectada, Conectada (como <conta>) ou Erro. */
-export function subscriptionStatus(provider: Provider | null): SubscriptionStatusView {
-  if (provider?.status === "ok") {
+/** Status do cartão: Não conectada, Conectada (como <conta>) ou Erro. `null` = ainda carregando. */
+export function subscriptionStatus(info: SubscriptionInfo | null): SubscriptionStatusView {
+  if (info?.status === "connected") {
     return {
       tone: "ok",
-      label: provider.account ? `Conectada como ${provider.account}` : "Conectada",
+      label: info.account ? `Conectada como ${info.account}` : "Conectada",
       detail: null,
     };
   }
-  if (provider?.status === "erro" || provider?.status === "error") {
-    return { tone: "error", label: "Erro", detail: provider.lastError };
+  if (info?.status === "error") {
+    return { tone: "error", label: "Erro", detail: info.lastError };
   }
   return { tone: "off", label: "Não conectada", detail: null };
+}
+
+/** Linha da versão do CLI no cartão; `null` enquanto carrega. */
+export function cliVersionLabel(info: SubscriptionInfo | null): string | null {
+  if (!info) return null;
+  return info.cliVersion ? `Versão do CLI ${info.cliVersion}` : "Versão indisponível";
 }
 
 /** Nome do provedor nos seletores de modelo: a assinatura ganha o selo "Assinatura". */

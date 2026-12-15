@@ -27,13 +27,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { apiFetch, errorMessage } from "@/lib/api";
-import {
-  isSubscriptionKind,
-  kindLabel,
-  type Provider,
-  SUBSCRIPTIONS,
-  subscriptionFor,
-} from "@/lib/providers";
+import { isSubscriptionKind, kindLabel, type Provider, SUBSCRIPTIONS } from "@/lib/providers";
 import { ProviderForm } from "./provider-form";
 
 const STATUS = {
@@ -100,11 +94,7 @@ export function ProvidersView({ providers: all }: { providers: Provider[] }) {
 
       <div className="mb-8 grid gap-4 sm:grid-cols-2">
         {SUBSCRIPTIONS.map((sub) => (
-          <SubscriptionCard
-            key={sub.param}
-            subscription={sub}
-            provider={subscriptionFor(all, sub.param)}
-          />
+          <SubscriptionCard key={sub.param} subscription={sub} />
         ))}
       </div>
 
