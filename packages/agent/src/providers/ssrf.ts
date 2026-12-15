@@ -117,8 +117,30 @@ function isPrivateAddress(address: string): boolean {
 }
 
 /** Endereço bloqueado conforme o modo: o padrão libera rede privada, o estrito não. */
-const isBlockedFor = (address: string, allowPrivate: boolean) =>
-  isBlockedAddress(address) || (!allowPrivate && isPrivateAddress(address));
+const isBlockedFor = (address: string, allowPrivate: boolean, allow: ReadonlySet<string> = NONE) =>
+  !allow.has(normalizeHost(address)) &&
+  (isBlockedAddress(address) || (!allowPrivate && isPrivateAddress(address)));
+
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * Liberação de endereços SÓ para testes (o servidor HTTP local do teste). Recusada na criação
+ * fora de `NODE_ENV=test`/Vitest, para nunca valer em produção.
+ */
+function testAllowSet(addresses: string[] | undefined): ReadonlySet<string> {
+  if (!addresses || addresses.length === 0) return NONE;
+  if (process.env.NODE_ENV !== "test" && !process.env.VITEST) {
+    throw new Error("testOnlyAllowAddresses só pode ser usado em teste");
+  }
+  return new Set(addresses.map(normalizeHost));
+}
+
+export type GuardOptions = {
+  lookup?: LookupAll;
+  allowPrivate?: boolean;
+  /** Só testes: endereços liberados mesmo no modo estrito. Lança fora de teste. */
+  testOnlyAllowAddresses?: string[];
+};
 
 /** Nome de host bloqueado conforme o modo. */
 const isBlockedName = (host: string, allowPrivate: boolean) =>
@@ -155,6 +177,14 @@ export async function assertSafeBaseUrl(
   url: string,
   opts: { lookup?: LookupAll; allowUnresolved?: boolean; allowPrivate?: boolean } = {},
 ): Promise<void> {
+  return checkUrl(url, opts, NONE);
+}
+
+async function checkUrl(
+  url: string,
+  opts: { lookup?: LookupAll; allowUnresolved?: boolean; allowPrivate?: boolean },
+  allow: ReadonlySet<string>,
+): Promise<void> {
   const allowPrivate = opts.allowPrivate ?? true;
   let host: string;
   try {
@@ -164,7 +194,7 @@ export async function assertSafeBaseUrl(
   }
   if (isBlockedName(host, allowPrivate)) throw new UnsafeBaseUrlError();
   if (isIP(host)) {
-    if (isBlockedFor(host, allowPrivate)) throw new UnsafeBaseUrlError();
+    if (isBlockedFor(host, allowPrivate, allow)) throw new UnsafeBaseUrlError();
     return;
   }
   let addresses: { address: string }[];
@@ -174,11 +204,17 @@ export async function assertSafeBaseUrl(
     if (opts.allowUnresolved) return;
     throw err;
   }
-  if (addresses.some((a) => isBlockedFor(a.address, allowPrivate))) throw new UnsafeBaseUrlError();
+  if (addresses.some((a) => isBlockedFor(a.address, allowPrivate, allow))) {
+    throw new UnsafeBaseUrlError();
+  }
 }
 
 /** `lookup` do `net.connect`: resolve, recusa se algum endereço for bloqueado, devolve só os conferidos. */
-function guardedLookup(lookup: LookupAll, allowPrivate: boolean): LookupFunction {
+function guardedLookup(
+  lookup: LookupAll,
+  allowPrivate: boolean,
+  allow: ReadonlySet<string>,
+): LookupFunction {
   return (hostname, options, callback) => {
     const cb = callback as (err: Error | null, address: unknown, family?: number) => void;
     const host = normalizeHost(hostname);
@@ -187,7 +223,7 @@ function guardedLookup(lookup: LookupAll, allowPrivate: boolean): LookupFunction
       (found) => {
         const addresses = found.map((a) => ({ address: a.address, family: isIP(a.address) }));
         if (addresses.length === 0) return cb(new Error("ENOTFOUND"), "");
-        if (addresses.some((a) => a.family === 0 || isBlockedFor(a.address, allowPrivate))) {
+        if (addresses.some((a) => a.family === 0 || isBlockedFor(a.address, allowPrivate, allow))) {
           return cb(new UnsafeBaseUrlError(), "");
         }
         const first = addresses[0] as { address: string; family: number };
@@ -204,19 +240,21 @@ function guardedLookup(lookup: LookupAll, allowPrivate: boolean): LookupFunction
  * são checados aqui (o `net.connect` não chama `lookup` para IP literal); nomes passam pelo
  * `guardedLookup` na própria conexão, sem segunda resolução.
  */
-export function createGuardedDispatcher(
-  opts: { lookup?: LookupAll; allowPrivate?: boolean } = {},
-): Dispatcher {
+export function createGuardedDispatcher(opts: GuardOptions = {}): Dispatcher {
+  return dispatcherFor(opts, testAllowSet(opts.testOnlyAllowAddresses));
+}
+
+function dispatcherFor(opts: GuardOptions, allow: ReadonlySet<string>): Dispatcher {
   const allowPrivate = opts.allowPrivate ?? true;
   const base = buildConnector({
-    lookup: guardedLookup(opts.lookup ?? defaultLookup, allowPrivate),
+    lookup: guardedLookup(opts.lookup ?? defaultLookup, allowPrivate, allow),
   });
   return new Agent({
     connect: (options, callback) => {
       const host = normalizeHost(options.hostname);
       if (
         isBlockedName(host, allowPrivate) ||
-        (isIP(host) !== 0 && isBlockedFor(host, allowPrivate))
+        (isIP(host) !== 0 && isBlockedFor(host, allowPrivate, allow))
       ) {
         return callback(new UnsafeBaseUrlError(), null);
       }
@@ -235,28 +273,34 @@ function findUnsafe(err: unknown): UnsafeBaseUrlError | null {
 /**
  * `fetch` para tudo que leva a chave (listagem e provedores do AI SDK): pré-checa o host,
  * conecta pelo dispatcher protegido e nunca segue redirecionamento. Com `allowPrivate: false`
- * (modo estrito, para URLs do dono como páginas de FAQ) recusa também rede privada, loopback,
- * `fc00::/7` e `localhost`.
+ * (modo estrito, para URLs do dono como páginas de FAQ e conectores) recusa também rede
+ * privada, loopback, `fc00::/7` e `localhost`.
+ *
+ * Aceita um `Request` como entrada: método, cabeçalhos, corpo e `signal` dele são repassados
+ * (o `init`, se vier, sobrepõe campo a campo, como no `fetch` padrão).
  *
  * TODO(Task 7): limitar o tamanho das respostas também aqui sem quebrar o streaming do chat;
- * por enquanto só as listagens (`getJson`) têm limite.
+ * por enquanto só as listagens (`getJson`) e os conectores (Plano 6) têm limite.
  */
-export function createGuardedFetch(
-  opts: { lookup?: LookupAll; allowPrivate?: boolean } = {},
-): typeof fetch {
-  const dispatcher = createGuardedDispatcher(opts);
+export function createGuardedFetch(opts: GuardOptions = {}): typeof fetch {
+  const allow = testAllowSet(opts.testOnlyAllowAddresses);
+  const dispatcher = dispatcherFor(opts, allow);
+  const check = {
+    ...(opts.lookup ? { lookup: opts.lookup } : {}),
+    ...(opts.allowPrivate === undefined ? {} : { allowPrivate: opts.allowPrivate }),
+  };
   const guarded = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    await assertSafeBaseUrl(url, {
-      ...(opts.lookup ? { lookup: opts.lookup } : {}),
-      ...(opts.allowPrivate === undefined ? {} : { allowPrivate: opts.allowPrivate }),
-    });
+    await checkUrl(url, check, allow);
+    const fromRequest =
+      typeof input === "string" || input instanceof URL ? {} : await requestInit(input);
+    const merged = { ...fromRequest, ...(init ?? {}) } as RequestInit;
     try {
       return await undiciFetch(url, {
-        ...(init as Parameters<typeof undiciFetch>[1]),
+        ...(merged as Parameters<typeof undiciFetch>[1]),
         // `manual` só para quem segue o redirecionamento por conta própria (cada salto volta
         // por este fetch e é conferido de novo); o padrão continua recusando.
-        redirect: init?.redirect === "manual" ? "manual" : "error",
+        redirect: merged.redirect === "manual" ? "manual" : "error",
         dispatcher,
       });
     } catch (err) {
@@ -264,6 +308,22 @@ export function createGuardedFetch(
     }
   };
   return guarded as unknown as typeof fetch;
+}
+
+/**
+ * Campos de um `Request` como `RequestInit` do undici do pacote (que não aceita o `Request` do
+ * Node direto: são classes diferentes). O corpo é lido inteiro: as requisições protegidas são
+ * pequenas (chamadas de API, não uploads).
+ */
+async function requestInit(req: Request): Promise<RequestInit> {
+  const body = req.body ? await req.arrayBuffer() : undefined;
+  return {
+    method: req.method,
+    headers: [...req.headers],
+    ...(body ? { body } : {}),
+    signal: req.signal,
+    redirect: req.redirect,
+  };
 }
 
 export const guardedFetch: typeof fetch = createGuardedFetch();
