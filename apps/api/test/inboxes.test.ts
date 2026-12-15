@@ -88,10 +88,10 @@ describe("caixas de entrada: CRUD e filtros", () => {
     expect(await list("?status=encerrada")).toEqual([]);
   });
 
-  it("whatsapp_qr → 400 canal_indisponivel", async () => {
+  it("whatsapp_qr → 201 desconectado (detalhes em whatsapp.test.ts)", async () => {
     const res = await post("/api/inboxes", { name: "Zap", channel: "whatsapp_qr" });
-    expect(res.statusCode).toBe(400);
-    expect(res.json()).toEqual({ error: "canal_indisponivel" });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().config.status).toBe("desconectado");
   });
 
   it("slug repetido → 409 slug_em_uso; slug inválido → 400", async () => {

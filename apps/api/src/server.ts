@@ -12,6 +12,7 @@ import {
   eventsChannel,
   type PipelineQueues,
   subscribeEvents,
+  whatsappTestChannel,
 } from "@botbot/queue";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
@@ -40,6 +41,7 @@ import { publicChatRoutes } from "./routes/public-chat.ts";
 import { quickReplyRoutes } from "./routes/quick-replies.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { subscriptionRoutes } from "./routes/subscriptions.ts";
+import { whatsappRoutes } from "./routes/whatsapp.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
 import { wsRoutes } from "./routes/ws.ts";
 import type { ApiPipelineDeps, ApiQueues } from "./services/conversations.ts";
@@ -111,6 +113,13 @@ export type ServerDeps = {
     queues?: ApiQueues;
     /** Troca a janela de agrupamento de todas as caixas (testes). */
     groupingWindowMs?: number;
+  };
+  /** WhatsApp: canais dos comandos e do harness de teste (testes trocam pelo prefixo próprio). */
+  whatsapp?: {
+    /** Padrão `whatsapp:commands`. */
+    commandsChannel?: string;
+    /** Padrão `whatsapp:test`; só vale com `WHATSAPP_FAKE_SOCKET=1` e `NODE_ENV=test`. */
+    testChannel?: string;
   };
 };
 
@@ -298,6 +307,16 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const publicApiUrl =
     env.PUBLIC_API_URL ?? (env.NODE_ENV === "production" ? env.WEB_URL : env.API_URL);
   app.register(inboxRoutes, { db, pipeline, publicApiUrl });
+  const wa = deps.whatsapp ?? {};
+  app.register(whatsappRoutes, {
+    db,
+    pipeline,
+    ...(wa.commandsChannel ? { commandsChannel: wa.commandsChannel } : {}),
+    // Harness do E2E: sem a variável (conferida em env.ts), as rotas de teste nem existem.
+    ...(env.WHATSAPP_FAKE_SOCKET && env.NODE_ENV === "test"
+      ? { testChannel: wa.testChannel ?? whatsappTestChannel() }
+      : {}),
+  });
   app.register(conversationRoutes, { db, pipeline });
   app.register(quickReplyRoutes, { db });
   app.register(mediaRoutes, { db, files: deps.files });

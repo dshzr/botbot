@@ -8,6 +8,9 @@ import {
   type inboxes,
   isUniqueViolation,
   scoped,
+  WHATSAPP_AUDIENCES,
+  WHATSAPP_DEFAULTS,
+  WHATSAPP_SERVICE_FIELDS,
 } from "@botbot/db";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -90,6 +93,68 @@ const Config = z
   })
   .strict();
 
+/** Telefone do contrato do WhatsApp: `+`, DDI e 10 a 15 dígitos. */
+export const PHONE_E164 = /^\+[1-9]\d{9,14}$/;
+/** `+55 (11) 98888-7777` → `+5511988887777`: tira espaços, traços e parênteses. */
+export const normalizePhone = (v: string) => v.replace(/[\s\-()]/g, "");
+const MAX_PHONE_LIST = 1000;
+
+const PhoneList = z
+  .array(z.string().max(40))
+  .max(MAX_PHONE_LIST, `no máximo ${MAX_PHONE_LIST} números`)
+  .transform((list, ctx) => {
+    const out: string[] = [];
+    list.forEach((raw, i) => {
+      const phone = normalizePhone(raw);
+      if (!PHONE_E164.test(phone)) {
+        ctx.addIssue({ code: "custom", path: [i], message: "use o formato +5511999999999" });
+      } else if (out.includes(phone)) {
+        ctx.addIssue({ code: "custom", path: [i], message: "número repetido" });
+      } else out.push(phone);
+    });
+    return out;
+  });
+
+/** Config de caixa `whatsapp_qr` (os campos do serviço já saíram antes do parse). */
+const WhatsappConfig = z
+  .object({
+    maxSendsPerHour: z.number().int().min(1).max(1000).optional(),
+    staleReplyMinutes: z.number().int().min(1).max(1440).optional(),
+    audience: z.enum(WHATSAPP_AUDIENCES).optional(),
+    allowList: PhoneList.optional(),
+    blockList: PhoneList.optional(),
+  })
+  .strict();
+
+/**
+ * Valida o `config` conforme o canal. No WhatsApp, `phone`, `displayName`, `status` e
+ * `statusReason` são do serviço: se vierem, são ignorados. Devolve o config limpo ou os erros.
+ */
+function parseConfig(
+  channel: Inbox["channel"],
+  raw: unknown,
+): { ok: true; config: InboxConfig } | { ok: false; issues: ReturnType<typeof issuesOf> } {
+  if (channel === "whatsapp_qr") {
+    const input =
+      raw && typeof raw === "object" && !Array.isArray(raw)
+        ? Object.fromEntries(
+            Object.entries(raw).filter(
+              ([k]) => !(WHATSAPP_SERVICE_FIELDS as readonly string[]).includes(k),
+            ),
+          )
+        : raw;
+    const parsed = WhatsappConfig.safeParse(input);
+    return parsed.success
+      ? { ok: true, config: parsed.data as InboxConfig }
+      : { ok: false, issues: issuesOf(parsed.error, ["config"]) };
+  }
+  const parsed = Config.safeParse(raw);
+  if (!parsed.success) return { ok: false, issues: issuesOf(parsed.error, ["config"]) };
+  const missing = checkConfig(channel, parsed.data);
+  if (missing) return { ok: false, issues: [{ path: missing, message: "obrigatório" }] };
+  return { ok: true, config: parsed.data };
+}
+
 const Message = z.string().trim().max(1000);
 const Fields = z
   .object({
@@ -101,13 +166,14 @@ const Fields = z
     handoffMessage: Message,
     groupingWindowMs: z.number().int().min(1000).max(30_000),
     autoReturnHours: z.number().int().min(1).max(168).nullable(),
-    config: Config,
+    /** Validado à parte, conforme o canal (`parseConfig`). */
+    config: z.unknown(),
   })
   .strict();
 const CreateBody = Fields.partial()
   .extend({
     name: Fields.shape.name,
-    channel: z.enum(["widget", "pagina_publica"]),
+    channel: z.enum(["widget", "pagina_publica", "whatsapp_qr"]),
   })
   .strict();
 const PatchBody = Fields.partial()
@@ -138,7 +204,8 @@ export function toInbox(inbox: Inbox) {
  * Caixas de entrada (rulings R-X, R-Y, R-Z):
  *
  * - `GET /api/inboxes?channel=&mode=&target=atendente|humano&status=ativa|encerrada&q=` → `Inbox[]`
- * - `POST /api/inboxes` → 201 `Inbox` (`whatsapp_qr` → 400 `canal_indisponivel`)
+ * - `POST /api/inboxes` → 201 `Inbox` (`whatsapp_qr`: config com os padrões e status
+ *   `desconectado`; não conecta sozinho, ver `whatsapp.ts`)
  * - `GET|PATCH /api/inboxes/:id` · `POST /api/inboxes/:id/close` · `GET /api/inboxes/:id/snippet`
  * - `GET|PUT /api/attendants/:id/inboxes` (`{ inboxIds }`, lista exata)
  */
@@ -165,15 +232,15 @@ export async function inboxRoutes(
   });
 
   app.post("/api/inboxes", async (request, reply) => {
-    const raw = request.body as { channel?: unknown } | null;
-    if (raw?.channel === "whatsapp_qr") {
-      return reply.code(400).send({ error: "canal_indisponivel" });
-    }
     const body = CreateBody.safeParse(request.body);
     if (!body.success) return invalidBody(reply, issuesOf(body.error));
-    const { config = {}, ...fields } = body.data;
-    const missing = checkConfig(fields.channel, config);
-    if (missing) return invalidBody(reply, [{ path: missing, message: "obrigatório" }]);
+    const { config: rawConfig = {}, ...fields } = body.data;
+    const parsed = parseConfig(fields.channel, rawConfig);
+    if (!parsed.ok) return invalidBody(reply, parsed.issues);
+    const config: InboxConfig =
+      fields.channel === "whatsapp_qr"
+        ? { ...WHATSAPP_DEFAULTS, ...parsed.config, status: "desconectado" }
+        : parsed.config;
     const s = scoped(db, request.ctx.workspaceId);
     if (fields.attendantId && !(await s.attendants.get(fields.attendantId))) {
       return notFound(reply);
@@ -207,11 +274,14 @@ export async function inboxRoutes(
     if (!current) return notFound(reply);
     const body = PatchBody.safeParse(request.body ?? {});
     if (!body.success) return invalidBody(reply, issuesOf(body.error));
-    const patch = body.data;
-    if (patch.config) {
-      const missing = checkConfig(current.channel, patch.config);
-      if (missing) return invalidBody(reply, [{ path: missing, message: "obrigatório" }]);
+    const { config: rawConfig, ...fields } = body.data;
+    let config: InboxConfig | undefined;
+    if (rawConfig !== undefined) {
+      const parsed = parseConfig(current.channel, rawConfig);
+      if (!parsed.ok) return invalidBody(reply, parsed.issues);
+      config = parsed.config;
     }
+    const patch = { ...fields, ...(config ? { config } : {}) };
     if (patch.attendantId && !(await s.attendants.get(patch.attendantId))) {
       return notFound(reply);
     }

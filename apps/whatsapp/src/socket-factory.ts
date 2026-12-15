@@ -37,7 +37,12 @@ export type WaSocket = {
   end(error: Error | undefined): void;
 };
 
-export type CreateSocket = (input: { auth: AuthenticationState; log: Logger }) => WaSocket;
+export type CreateSocket = (input: {
+  auth: AuthenticationState;
+  log: Logger;
+  /** Caixa dona da sessão (o harness do E2E usa para achar o socket falso). */
+  inboxId: string;
+}) => WaSocket;
 
 /**
  * Socket de verdade: sem histórico completo, sem ficar "online" ao conectar e com o navegador

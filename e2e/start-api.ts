@@ -61,6 +61,8 @@ Object.assign(process.env, {
   CODEX_BIN: fakeCli("codex", "fake-codex-cli.ts"),
   // Turno das assinaturas pelo provedor-agente falso (só com NODE_ENV=test).
   AGENT_SUBSCRIPTIONS_FAKE: "1",
+  // Rotas /api/test/whatsapp/* do harness (ver e2e/README.md).
+  WHATSAPP_FAKE_SOCKET: "1",
   LOGIN_RATE_LIMIT: "50",
   LOG_LEVEL: "warn",
 });

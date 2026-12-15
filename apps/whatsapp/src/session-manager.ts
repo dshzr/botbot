@@ -281,7 +281,11 @@ export class SessionManager {
   private connect(session: Session): void {
     session.timer = undefined;
     const generation = ++session.generation;
-    const socket = this.deps.createSocket({ auth: session.auth.state, log: this.deps.log });
+    const socket = this.deps.createSocket({
+      auth: session.auth.state,
+      log: this.deps.log,
+      inboxId: session.inboxId,
+    });
     session.socket = socket;
     socket.ev.on("creds.update", () => {
       if (generation !== session.generation) return;

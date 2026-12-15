@@ -36,8 +36,14 @@ describe("AGENT_SUBSCRIPTIONS_FAKE", () => {
   });
 
   it("só é aceito com NODE_ENV=test", () => {
-    const { TRUST_PROXY, LOGIN_RATE_LIMIT, EMBEDDINGS_FAKE, AGENT_SUBSCRIPTIONS_FAKE, ...rest } =
-      testEnv();
+    const {
+      TRUST_PROXY,
+      LOGIN_RATE_LIMIT,
+      EMBEDDINGS_FAKE,
+      AGENT_SUBSCRIPTIONS_FAKE,
+      WHATSAPP_FAKE_SOCKET: _wa,
+      ...rest
+    } = testEnv();
     const base = { ...rest, DATABASE_URL: "postgres://u:p@localhost:5432/db" } as NodeJS.ProcessEnv;
     expect(loadEnv({ ...base, AGENT_SUBSCRIPTIONS_FAKE: "1" }).AGENT_SUBSCRIPTIONS_FAKE).toBe(true);
     expect(() =>

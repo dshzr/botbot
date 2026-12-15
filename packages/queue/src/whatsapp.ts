@@ -6,6 +6,14 @@ export const DEFAULT_WHATSAPP_COMMANDS_CHANNEL = "whatsapp:commands";
 export const whatsappCommandsChannel = (prefix?: string) =>
   prefix ? `${prefix}:whatsapp:commands` : DEFAULT_WHATSAPP_COMMANDS_CHANNEL;
 
+/**
+ * Canal do harness do E2E (`WHATSAPP_FAKE_SOCKET=1`, só `NODE_ENV=test`): a API publica `scan` e
+ * `inbound` e o serviço `whatsapp` em modo falso simula o celular. Nunca existe em produção.
+ */
+export const DEFAULT_WHATSAPP_TEST_CHANNEL = "whatsapp:test";
+export const whatsappTestChannel = (prefix?: string) =>
+  prefix ? `${prefix}:whatsapp:test` : DEFAULT_WHATSAPP_TEST_CHANNEL;
+
 /** Telefone no formato E.164 (`+` e 8 a 15 dígitos). */
 export const E164 = /^\+[1-9]\d{7,14}$/;
 
