@@ -33,6 +33,7 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     OLLAMA_URL: "http://127.0.0.1:1/v1",
     EMBEDDINGS_FAKE: true,
     AGENT_SUBSCRIPTIONS_FAKE: false,
+    WHATSAPP_FAKE_SOCKET: false,
     ...overrides,
   };
 }
@@ -79,6 +80,7 @@ export function useTestServer(
       | "publicChat"
       | "pipeline"
       | "connectorFetch"
+      | "whatsapp"
     >
   > = {},
 ) {

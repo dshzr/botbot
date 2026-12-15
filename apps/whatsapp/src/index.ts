@@ -10,11 +10,13 @@ import {
   subscribeWhatsappSends,
   whatsappCommandsChannel,
   whatsappSendChannel,
+  whatsappTestChannel,
 } from "@botbot/queue";
 import { downloadMediaMessage } from "baileys";
 import { handleContacts } from "./address-book.ts";
 import { handleCommand, resumeSessions } from "./commands.ts";
 import { loadEnv } from "./env.ts";
+import { createFakeHarness } from "./fake-harness.ts";
 import { handleUpsert, type InboundDeps } from "./inbound.ts";
 import { createLogger } from "./logger.ts";
 import { createOutboundSender } from "./outbound.ts";
@@ -32,6 +34,9 @@ valkey.on("error", (err) => log.error({ errorType: err.name }, "erro na conexão
 
 const queues = createPipelineQueues(env.VALKEY_URL);
 const files = createDiskStore(env.FILES_DIR);
+// Harness do E2E (só NODE_ENV=test, conferido em env.ts): socket falso, nunca o WhatsApp de verdade.
+const harness = env.WHATSAPP_FAKE_SOCKET ? createFakeHarness({ db, log }) : null;
+if (harness) log.warn("WHATSAPP_FAKE_SOCKET=1: socket falso e harness de teste ligados");
 const inbound: InboundDeps = {
   db,
   keys,
@@ -50,7 +55,7 @@ const manager = new SessionManager({
   keys,
   valkey,
   eventsChannel: eventsChannel(),
-  createSocket: createBaileysSocket,
+  createSocket: harness?.createSocket ?? createBaileysSocket,
   log,
   onSocket: {
     upsert: (inboxId, event) => handleUpsert(inbound, inboxId, event),
@@ -75,6 +80,7 @@ const sends = await subscribeWhatsappSends(
   whatsappSendChannel(),
   (err) => log.error({ errorType: err instanceof Error ? err.name : typeof err }, "erro num envio"),
 );
+const harnessSub = harness ? await harness.subscribe(valkey, whatsappTestChannel()) : null;
 const resumed = await resumeSessions({ db, manager, log });
 log.info({ resumed }, "serviço do whatsapp no ar");
 
@@ -83,6 +89,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     try {
       await commands.close();
       await sends.close();
+      await harnessSub?.close();
       await sender.idle();
       await manager.closeAll();
       await closePipelineQueues(queues);

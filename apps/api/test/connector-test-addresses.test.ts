@@ -12,6 +12,7 @@ const base = (): NodeJS.ProcessEnv => {
     EMBEDDINGS_FAKE,
     AGENT_SUBSCRIPTIONS_FAKE,
     CONNECTOR_TEST_ALLOW_ADDRESSES: _c,
+    WHATSAPP_FAKE_SOCKET: _wa,
     ...rest
   } = testEnv();
   return { ...rest, DATABASE_URL: "postgres://u:p@localhost:5432/db" } as NodeJS.ProcessEnv;

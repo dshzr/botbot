@@ -51,10 +51,8 @@ test("conecta uma caixa Widget com o atendente Loja, cadastra o domínio e copia
   await page.getByRole("button", { name: "Conectar caixa de entrada" }).first().click();
   const dialog = page.getByRole("dialog", { name: "Conectar caixa de entrada" });
   await expect(dialog).toBeVisible();
-  // WhatsApp QR no próximo plano; os outros canais "Em breve" (desabilitados).
-  const whatsapp = dialog.getByRole("button", { name: /WhatsApp \(QR code\)/ });
-  await expect(whatsapp).toBeDisabled();
-  await expect(whatsapp).toContainText("No próximo plano");
+  // WhatsApp QR habilitado (Plano 5); os outros canais "Em breve" (desabilitados).
+  await expect(dialog.getByRole("button", { name: /WhatsApp \(QR code\)/ })).toBeEnabled();
   for (const name of ["Instagram", "E-mail", "Telegram", "WhatsApp oficial", "Z-API", "UAZAPI"]) {
     const option = dialog.getByRole("button", { name: new RegExp(`^${name}`) });
     await expect(option).toBeDisabled();

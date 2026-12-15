@@ -88,9 +88,21 @@ const EnvSchema = z
       .string()
       .optional()
       .transform((v) => v === "1"),
+    /**
+     * Só para testes (E2E): liga as rotas `/api/test/whatsapp/*`, que simulam a leitura do QR e
+     * mensagens de contatos no serviço `whatsapp` (também com `WHATSAPP_FAKE_SOCKET=1`).
+     */
+    WHATSAPP_FAKE_SOCKET: z
+      .string()
+      .optional()
+      .transform((v) => v === "1"),
   })
   .superRefine((env, ctx) => {
-    for (const key of ["EMBEDDINGS_FAKE", "AGENT_SUBSCRIPTIONS_FAKE"] as const) {
+    for (const key of [
+      "EMBEDDINGS_FAKE",
+      "AGENT_SUBSCRIPTIONS_FAKE",
+      "WHATSAPP_FAKE_SOCKET",
+    ] as const) {
       if (env[key] && env.NODE_ENV !== "test") {
         ctx.addIssue({ code: "custom", path: [key], message: "só é aceito com NODE_ENV=test" });
       }

@@ -94,6 +94,9 @@ export function MessageBubble({
       {message.sendStatus === "pendente" ? (
         <span className="px-1 text-caption text-muted-foreground">Enviando…</span>
       ) : null}
+      {message.sendStatus === "aguardando_limite" ? (
+        <span className="px-1 text-caption text-atencao-strong">Aguardando limite de envio</span>
+      ) : null}
       {message.sendStatus === "cancelada" ? (
         <span className="px-1 text-caption text-muted-foreground">Envio cancelado</span>
       ) : null}

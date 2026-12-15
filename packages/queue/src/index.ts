@@ -133,6 +133,7 @@ export {
 } from "./pipeline.ts";
 export {
   DEFAULT_WHATSAPP_COMMANDS_CHANNEL,
+  DEFAULT_WHATSAPP_TEST_CHANNEL,
   E164,
   publishWhatsappCommand,
   publishWhatsappSend,
@@ -151,4 +152,5 @@ export {
   whatsappCommandsChannel,
   whatsappSendChannel,
   whatsappSentChannel,
+  whatsappTestChannel,
 } from "./whatsapp.ts";

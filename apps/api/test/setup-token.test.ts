@@ -42,6 +42,7 @@ describe("validação do ambiente", () => {
       LOGIN_RATE_LIMIT,
       EMBEDDINGS_FAKE,
       AGENT_SUBSCRIPTIONS_FAKE,
+      WHATSAPP_FAKE_SOCKET: _wa,
       SETUP_TOKEN: _t,
       CONNECTOR_TEST_ALLOW_ADDRESSES: _c,
       ...rest

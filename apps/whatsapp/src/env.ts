@@ -4,18 +4,36 @@ import { z } from "zod";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
-const EnvSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
-  DATABASE_URL: z.url(),
-  VALKEY_URL: z.string().min(1, "VALKEY_URL ausente"),
-  BOTBOT_MASTER_KEY: z.string().min(1, "BOTBOT_MASTER_KEY ausente"),
-  /** Pasta dos anexos recebidos (a mesma da API); relativo vale a partir da raiz do repositório. */
-  FILES_DIR: z
-    .string()
-    .default("./.data/files")
-    .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
-});
+const EnvSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
+    DATABASE_URL: z.url(),
+    VALKEY_URL: z.string().min(1, "VALKEY_URL ausente"),
+    BOTBOT_MASTER_KEY: z.string().min(1, "BOTBOT_MASTER_KEY ausente"),
+    /** Pasta dos anexos recebidos (a mesma da API); relativo vale a partir da raiz do repositório. */
+    FILES_DIR: z
+      .string()
+      .default("./.data/files")
+      .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
+    /**
+     * Só para testes (E2E): troca o Baileys pelo socket falso e liga o harness do canal
+     * `whatsapp:test` (ver `fake-harness.ts`). Nunca abre conexão com o WhatsApp.
+     */
+    WHATSAPP_FAKE_SOCKET: z
+      .string()
+      .optional()
+      .transform((v) => v === "1"),
+  })
+  .superRefine((env, ctx) => {
+    if (env.WHATSAPP_FAKE_SOCKET && env.NODE_ENV !== "test") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["WHATSAPP_FAKE_SOCKET"],
+        message: "só é aceito com NODE_ENV=test",
+      });
+    }
+  });
 
 export type Env = z.output<typeof EnvSchema>;
 

@@ -16,7 +16,10 @@ export type RealtimeEvent =
     }
   | { type: "conversation.state"; payload: { conversationId: string; state: string } }
   | { type: "conversation.handoff"; payload: { conversationId: string; reason: string | null } }
-  | { type: "inbox.updated"; payload: { inbox: Record<string, unknown> } };
+  | { type: "inbox.updated"; payload: { inbox: Record<string, unknown> } }
+  /** Plano 5: QR novo para ler e código de pareamento, por caixa WhatsApp. */
+  | { type: "whatsapp.qr"; payload: { inboxId: string; qr: string } }
+  | { type: "whatsapp.pairing_code"; payload: { inboxId: string; code: string } };
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
 
@@ -45,6 +48,8 @@ const EVENT_TYPES = new Set([
   "conversation.state",
   "conversation.handoff",
   "inbox.updated",
+  "whatsapp.qr",
+  "whatsapp.pairing_code",
 ]);
 
 /** Lê um quadro do WebSocket: `"ready"`, um evento conhecido ou `null` (ignorar). */

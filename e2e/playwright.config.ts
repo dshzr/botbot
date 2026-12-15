@@ -51,6 +51,15 @@ export default defineConfig({
       stdout: "pipe",
     },
     {
+      // Serviço do WhatsApp em modo falso (harness; ver README.md): pronto quando loga que está no ar.
+      command: "node start-whatsapp.ts",
+      wait: { stdout: /serviço do whatsapp no ar/ },
+      reuseExistingServer: false,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
+      timeout: 60_000,
+      stdout: "pipe",
+    },
+    {
       command: "pnpm --filter @botbot/web exec next dev --port 3200",
       url: `${E2E_WEB_URL}/api/setup`,
       // `next dev` já liga a reescrita /api/* (só fora de produção); DEV_API_PROXY deixa explícito.

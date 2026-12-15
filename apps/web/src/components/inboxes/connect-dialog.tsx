@@ -108,9 +108,11 @@ export function ConnectDialog({
         <DialogHeader>
           <DialogTitle>Conectar caixa de entrada</DialogTitle>
           <DialogDescription>
-            {channel
-              ? `${CHANNEL_LABEL[channel]}: dê um nome e escolha quem responde. O resto você ajusta na página da caixa.`
-              : "Escolha por onde as conversas vão chegar."}
+            {channel === "whatsapp_qr"
+              ? `${CHANNEL_LABEL[channel]}: dê um nome e escolha quem responde. Na página da caixa você conecta o número.`
+              : channel
+                ? `${CHANNEL_LABEL[channel]}: dê um nome e escolha quem responde. O resto você ajusta na página da caixa.`
+                : "Escolha por onde as conversas vão chegar."}
           </DialogDescription>
         </DialogHeader>
 
@@ -124,7 +126,13 @@ export function ConnectDialog({
                 id="nova-caixa-nome"
                 value={name}
                 maxLength={100}
-                placeholder={channel === "widget" ? "Ex.: Site da loja" : "Ex.: Atendimento"}
+                placeholder={
+                  channel === "widget"
+                    ? "Ex.: Site da loja"
+                    : channel === "whatsapp_qr"
+                      ? "Ex.: WhatsApp da loja"
+                      : "Ex.: Atendimento"
+                }
                 aria-invalid={errors.name ? true : undefined}
                 onChange={(e) => setName(e.target.value)}
               />

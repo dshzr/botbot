@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { FormField, Group } from "@/components/attendant-editor/shared";
 import { useUnsavedGuard } from "@/components/attendant-editor/use-unsaved-guard";
 import { BackLink } from "@/components/back-link";
+import { useRealtimeReconnect } from "@/components/realtime";
 import { useTimeZone } from "@/components/time-zone";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,9 +34,13 @@ import {
   toPatch,
   validateForm,
 } from "@/lib/inboxes";
+import { whatsappFailure } from "@/lib/whatsapp";
+import { AudienceSettings } from "./audience-settings";
 import { AttendantSelect, ModeSelect } from "./mode-select";
 import { PageSettings } from "./page-settings";
 import { ScheduleEditor } from "./schedule-editor";
+import { WhatsappConnect } from "./whatsapp-connect";
+import { WhatsappStatusBadge } from "./whatsapp-status";
 import { WidgetSettings } from "./widget-settings";
 
 const same = (a: InboxForm, b: InboxForm) => JSON.stringify(a) === JSON.stringify(b);
@@ -61,6 +66,7 @@ export function InboxDetail({
   const [closing, setClosing] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const closed = inbox.status === "encerrada";
+  const whatsapp = inbox.channel === "whatsapp_qr";
   const dirty = !same(form, saved);
   const guard = useUnsavedGuard(dirty && !closed);
 
@@ -111,7 +117,36 @@ export function InboxDetail({
     }
   }
 
+  // Status do WhatsApp muda fora desta tela: depois de uma queda do tempo real, relê a caixa.
+  const reload = useCallback(async () => {
+    try {
+      setInbox(await apiFetch<Inbox>(`/api/inboxes/${initial.id}`));
+    } catch {
+      // Fica o que estava; o próximo evento ou recarga corrige.
+    }
+  }, [initial.id]);
+  useRealtimeReconnect(() => {
+    if (whatsapp) void reload();
+  });
+
+  /** WhatsApp: "Encerrar" = logout (apaga a sessão) + caixa encerrada, feito pelo servidor. */
+  async function logoutInbox() {
+    setClosing(true);
+    try {
+      await apiFetch(`/api/inboxes/${inbox.id}/whatsapp/logout`, { method: "POST" });
+      setConfirmClose(false);
+      toast.success("Caixa encerrada");
+      await reload();
+      router.refresh();
+    } catch (err) {
+      toast.error(whatsappFailure(err).message);
+    } finally {
+      setClosing(false);
+    }
+  }
+
   async function closeInbox() {
+    if (whatsapp) return logoutInbox();
     setClosing(true);
     try {
       const result = await apiFetch<Inbox & { closedConversations: number }>(
@@ -145,6 +180,7 @@ export function InboxDetail({
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="default">{CHANNEL_LABEL[inbox.channel]}</Badge>
             <Badge variant={closed ? "secondary" : "ok"}>{closed ? "Encerrada" : "Em uso"}</Badge>
+            {whatsapp && !closed ? <WhatsappStatusBadge config={inbox.config} /> : null}
           </div>
         </div>
         {!closed ? (
@@ -170,6 +206,7 @@ export function InboxDetail({
       ) : null}
 
       <div className="space-y-8 pb-24">
+        {whatsapp ? <WhatsappConnect inbox={inbox} onInbox={setInbox} /> : null}
         <Group label="Geral">
           <FormField path="name" label="Nome" error={errors.name}>
             <Input
@@ -303,7 +340,9 @@ export function InboxDetail({
           </FormField>
         </Group>
 
-        {inbox.channel === "pagina_publica" ? (
+        {whatsapp ? (
+          <AudienceSettings form={form} update={update} errors={errors} disabled={disabled} />
+        ) : inbox.channel === "pagina_publica" ? (
           <PageSettings
             savedSlug={inbox.config.slug ?? ""}
             form={form}
@@ -361,8 +400,9 @@ export function InboxDetail({
           <DialogHeader>
             <DialogTitle>Encerrar “{saved.name}”?</DialogTitle>
             <DialogDescription>
-              A caixa para de receber mensagens na hora e as conversas abertas nela são encerradas
-              sem mensagem de despedida. Isso não pode ser desfeito.
+              {whatsapp
+                ? "O número é desconectado e a sessão do WhatsApp apagada; a caixa para de receber mensagens e fica arquivada, só para consulta. Isso não pode ser desfeito."
+                : "A caixa para de receber mensagens na hora e as conversas abertas nela são encerradas sem mensagem de despedida. Isso não pode ser desfeito."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
