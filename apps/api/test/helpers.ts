@@ -28,6 +28,8 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     LOGIN_RATE_LIMIT: 100,
     VALKEY_URL: "redis://127.0.0.1:1",
     FILES_DIR: "/tmp/botbot-test-unused",
+    FILES_DRIVER: "disk",
+    S3_REGION: "us-east-1",
     // Só para validar o env: nada grava aqui. O `useTestServer` usa uma pasta temporária real.
     BOTBOT_DATA_DIR: join(tmpdir(), `botbot-test-env-${randomUUID()}`),
     OLLAMA_URL: "http://127.0.0.1:1/v1",

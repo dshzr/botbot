@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { missingS3Vars } from "@botbot/files";
 import { z } from "zod";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -16,6 +17,13 @@ const EnvSchema = z
       .string()
       .default("./.data/files")
       .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
+    /** Onde ficam os arquivos: `disk` (FILES_DIR, padrão) ou `s3` (MinIO; exige as S3_*). */
+    FILES_DRIVER: z.enum(["disk", "s3"]).default("disk"),
+    S3_ENDPOINT: z.string().optional(),
+    S3_REGION: z.string().default("us-east-1"),
+    S3_BUCKET: z.string().optional(),
+    S3_ACCESS_KEY_ID: z.string().optional(),
+    S3_SECRET_ACCESS_KEY: z.string().optional(),
     /** Raiz dos dados (as credenciais das assinaturas ficam aqui); a mesma da API. */
     BOTBOT_DATA_DIR: z
       .string()
@@ -33,6 +41,12 @@ const EnvSchema = z
       .transform((v) => v === "1"),
   })
   .superRefine((env, ctx) => {
+    if (env.FILES_DRIVER === "s3") {
+      // Só o nome da variável vai na mensagem, nunca o valor.
+      for (const name of missingS3Vars(env)) {
+        ctx.addIssue({ code: "custom", path: [name], message: "obrigatória com FILES_DRIVER=s3" });
+      }
+    }
     for (const key of ["CLAUDE_BIN", "CODEX_BIN"] as const) {
       if (env[key] && env.NODE_ENV === "production") {
         ctx.addIssue({ code: "custom", path: [key], message: "não é aceito em produção" });
