@@ -24,6 +24,7 @@ export async function sendOutbound(
     text: string;
     agentRunId?: string | null;
     withHandoff?: boolean;
+    withClose?: boolean;
   },
 ) {
   const message = await s.messages.insertOutbound({
@@ -41,6 +42,7 @@ export async function sendOutbound(
       workspaceId: s.workspaceId,
       messageId: message.id,
       ...(input.withHandoff ? { withHandoff: true } : {}),
+      ...(input.withClose ? { withClose: true } : {}),
     },
     deps.timing?.outboundBackoffMs !== undefined
       ? { backoffMs: deps.timing.outboundBackoffMs }

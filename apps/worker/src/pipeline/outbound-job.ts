@@ -11,7 +11,9 @@ export const DELIVERY_FAILED = "Não foi possível entregar a mensagem.";
 /**
  * Job `outbound`: entrega uma mensagem pelo canal da caixa. Resposta do bot passa de novo pelas
  * regras de envio (conversa com o bot, modo da caixa, limite por hora) antes de sair.
- * Falha: o BullMQ tenta de novo; na última tentativa a mensagem fica `erro`.
+ * Barrada pelas regras: fica `cancelada` com o motivo (sem nova tentativa) e a execução do turno
+ * guarda o motivo em `skipped_reason`. Falha do canal: o BullMQ tenta de novo; na última tentativa
+ * a mensagem fica `erro`.
  */
 export async function processOutbound(
   deps: PipelineDeps,
@@ -26,14 +28,15 @@ export async function processOutbound(
   const contact = conversation ? await s.contacts.get(conversation.contactId) : null;
   if (!conversation || !inbox || !contact) return;
 
-  const fail = async (reason: string) => {
-    const updated = await s.messages.setSendStatus(message.id, "erro", { error: reason });
+  const finish = async (status: "erro" | "cancelada", reason: string) => {
+    const updated = await s.messages.setSendStatus(message.id, status, { error: reason });
     await emit(deps, data.workspaceId, "message.updated", {
       conversationId: conversation.id,
       message: updated,
     });
   };
 
+  await deps.hooks?.beforeOutboundGate?.(message.id);
   if (message.author === "bot") {
     const loaded = await loadAttendant(s, inbox.attendantId ?? conversation.attendantId);
     if (loaded) {
@@ -43,10 +46,15 @@ export async function processOutbound(
         conversation.id,
         loaded.config,
         await workspaceTimezone(s),
-        { excludeMessageId: message.id, ignoreHumanState: data.withHandoff === true },
+        {
+          excludeMessageId: message.id,
+          ...(data.withHandoff ? { allowState: "humano" as const } : {}),
+          ...(data.withClose ? { allowState: "encerrada" as const } : {}),
+        },
       );
       if (!gate.ok) {
-        await fail(gate.reason);
+        if (message.agentRunId) await s.runs.setSkippedReason(message.agentRunId, gate.reason);
+        await finish("cancelada", gate.reason);
         return;
       }
     }
@@ -62,7 +70,7 @@ export async function processOutbound(
     }));
   } catch (err) {
     const attempts = job.opts.attempts ?? OUTBOUND_ATTEMPTS;
-    if (job.attemptsMade + 1 >= attempts) await fail(DELIVERY_FAILED);
+    if (job.attemptsMade + 1 >= attempts) await finish("erro", DELIVERY_FAILED);
     deps.log.warn(
       { errorType: err instanceof Error ? err.name : typeof err, attempt: job.attemptsMade + 1 },
       "entrega falhou",

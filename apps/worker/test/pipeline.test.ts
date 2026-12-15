@@ -29,7 +29,11 @@ import {
 import type { Redis } from "ioredis";
 import { pino } from "pino";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { AUDIO_NOTICE, DOCUMENT_ACK } from "../src/pipeline/conversation-turn.ts";
+import {
+  AUDIO_NOTICE,
+  closeConversation,
+  DOCUMENT_ACK,
+} from "../src/pipeline/conversation-turn.ts";
 import type { PipelineDeps } from "../src/pipeline/deps.ts";
 import { createTurnAborts } from "../src/pipeline/events.ts";
 import { ingestInbound } from "../src/pipeline/ingest.ts";
@@ -59,6 +63,9 @@ let deliveryAttempts = 0;
 /** Chamadas ao modelo falso. */
 const calls: AgentAttemptRequest[] = [];
 let onCall: ((req: AgentAttemptRequest) => Promise<void>) | null = null;
+/** Ganchos de teste: rodam entre as regras de envio e a gravação do turno / antes do gate da saída. */
+let beforeCommit: ((conversationId: string) => Promise<void>) | null = null;
+let beforeOutboundGate: ((messageId: string) => Promise<void>) | null = null;
 
 const NEW_HEADER = "# Mensagens novas do contato (responda a elas)\n";
 const newBlock = (transcript: string) =>
@@ -88,7 +95,11 @@ function testProvider(): AgentProvider {
       }
       const call = /#ferramenta:([A-Za-z0-9_-]+)/.exec(text);
       if (call?.[1]) await req.tools.find((x) => x.name === call[1])?.execute({});
-      const reply = text.includes("#naosei") ? UNKNOWN : `eco: ${text}`;
+      const reply = text.includes("#naosei")
+        ? UNKNOWN
+        : text.includes("#NAOSEI")
+          ? `  ${UNKNOWN.toUpperCase()}  `
+          : `eco: ${text}`;
       return { text: reply, hitStepLimit: false, usage: { inputTokens: 1, outputTokens: 1 } };
     },
   };
@@ -134,6 +145,10 @@ beforeAll(async () => {
     },
     aborts: createTurnAborts(),
     now: () => new Date(),
+    hooks: {
+      beforeCommit: async (id) => beforeCommit?.(id),
+      beforeOutboundGate: async (id) => beforeOutboundGate?.(id),
+    },
   };
   pipeline = await startPipelineWorkers(deps, url, { prefix });
   events = await subscribeEvents(valkey, (e) => void received.push(e), channel);
@@ -165,6 +180,8 @@ beforeEach(() => {
   calls.length = 0;
   deliveryAttempts = 0;
   onCall = null;
+  beforeCommit = null;
+  beforeOutboundGate = null;
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -564,5 +581,120 @@ describe("pipeline de mensagens", () => {
     expect((await s.conversations.get(r.conversationId))?.state).toBe("humano");
     await processAutoReturn({ ...deps, now: () => new Date(Date.now() + 61 * 60_000) }, job);
     expect((await s.conversations.get(r.conversationId))?.state).toBe("bot");
+  });
+  it("pessoa assume entre as regras e a passagem: nada do bot é gravado nem entregue", async () => {
+    const { send, s, outbound, runs } = await setup();
+    beforeCommit = async (id) => {
+      await s.conversations.setState(id, "humano");
+    };
+    const r = await send("#ferramenta:passar_para_humano quero uma pessoa");
+    const [run] = await waitFor(async () => {
+      const rows = await runs(r.conversationId);
+      return rows.length > 0 ? rows : null;
+    }, "execução registrada");
+    expect(run?.skippedReason).toBe("conversa_com_humano");
+    await sleep(GROUPING_MS * 2);
+    expect(await outbound(r.conversationId)).toHaveLength(0);
+    expect(deliveries).toHaveLength(0);
+    expect((await s.conversations.get(r.conversationId))?.handoffReason).toBeNull();
+  });
+
+  it("bot encerra: entrega a resposta final e a despedida, conversa fica encerrada", async () => {
+    const { send, s, outbound } = await setup({
+      config: (c) => {
+        c.tools.builtin.closeConversation = true;
+        c.safety.farewellMessage = "Até logo!";
+      },
+    });
+    const r = await send("#ferramenta:encerrar_conversa tchau");
+    await waitFor(() => deliveries.length === 2, "resposta e despedida");
+    expect(deliveries[0]?.text).toContain("tchau");
+    expect(deliveries[1]?.text).toBe("Até logo!");
+    const out = await outbound(r.conversationId);
+    expect(out.map((m) => [m.author, m.sendStatus])).toEqual([
+      ["bot", "enviada"],
+      ["system", "enviada"],
+    ]);
+    expect((await s.conversations.get(r.conversationId))?.state).toBe("encerrada");
+  });
+
+  it("bot encerra com despedida igual à resposta: não repete", async () => {
+    const { send, s } = await setup({
+      config: (c) => {
+        c.tools.builtin.closeConversation = true;
+        c.safety.farewellMessage = "ECO: #ferramenta:encerrar_conversa tchau";
+      },
+    });
+    const r = await send("#ferramenta:encerrar_conversa tchau");
+    await waitFor(() => deliveries.length === 1, "resposta final");
+    await sleep(GROUPING_MS * 2);
+    expect(deliveries).toHaveLength(1);
+    expect((await s.conversations.get(r.conversationId))?.state).toBe("encerrada");
+  });
+
+  it("closeConversation (botão da Task 6): encerra uma vez e envia a despedida", async () => {
+    const { send, s, ws, outbound } = await setup({
+      config: (c) => {
+        c.safety.farewellMessage = "Obrigado pelo contato!";
+      },
+    });
+    const r = await send("oi");
+    await waitFor(() => deliveries.length === 1, "resposta");
+    await s.conversations.setState(r.conversationId, "humano");
+    const closed = await closeConversation(deps, ws.id, r.conversationId, "human");
+    expect(closed?.state).toBe("encerrada");
+    expect(await closeConversation(deps, ws.id, r.conversationId, "human")).toBeNull();
+    await waitFor(() => deliveries.length === 2, "despedida");
+    expect(deliveries[1]?.text).toBe("Obrigado pelo contato!");
+    await sleep(GROUPING_MS);
+    const out = await outbound(r.conversationId);
+    expect(out.filter((m) => m.author === "system")).toHaveLength(1);
+  });
+
+  it("pessoa assume depois de enfileirar: mensagem fica cancelada e a execução guarda o motivo", async () => {
+    const { send, s, outbound, runs } = await setup();
+    beforeOutboundGate = async (messageId) => {
+      const m = await s.messages.get(messageId);
+      if (m) await s.conversations.setState(m.conversationId, "humano");
+    };
+    const r = await send("me responde");
+    const msg = await waitFor(async () => {
+      const out = await outbound(r.conversationId);
+      return out[0]?.sendStatus === "cancelada" ? out[0] : null;
+    }, "mensagem cancelada");
+    expect(msg.sendError).toBe("conversa_com_humano");
+    const [run] = await runs(r.conversationId);
+    expect(run?.skippedReason).toBe("conversa_com_humano");
+    expect(deliveries).toHaveLength(0);
+    await waitFor(
+      () =>
+        received.some(
+          (e) =>
+            e.type === "message.updated" &&
+            (e.payload as { message?: { id?: string; sendStatus?: string } }).message?.id ===
+              msg.id &&
+            (e.payload as { message?: { sendStatus?: string } }).message?.sendStatus ===
+              "cancelada",
+        ),
+      "evento message.updated",
+    );
+    await sleep(GROUPING_MS * 2);
+    expect(deliveryAttempts).toBe(0);
+  });
+
+  it("'não sei' com maiúsculas e espaços conta como 'não sei' e não é repetido na passagem", async () => {
+    const { send, s } = await setup({
+      config: (c) => {
+        c.safety.handoff.afterUnknownAnswers = 1;
+      },
+    });
+    const r = await send("#NAOSEI");
+    await waitFor(
+      async () => (await s.conversations.get(r.conversationId))?.state === "humano",
+      "humano",
+    );
+    await waitFor(() => deliveries.length >= 1, "passagem");
+    await sleep(GROUPING_MS * 2);
+    expect(deliveries.map((d) => d.text)).toEqual([DEFAULT_HANDOFF_MESSAGE]);
   });
 });

@@ -1384,7 +1384,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           .update(messages)
           .set({
             sendStatus: status,
-            sendError: status === "erro" ? (opts.error ?? null) : null,
+            sendError: status === "erro" || status === "cancelada" ? (opts.error ?? null) : null,
             ...(opts.externalId !== undefined ? { externalId: opts.externalId } : {}),
             updatedAt: new Date(),
           })
@@ -1467,6 +1467,15 @@ export function scoped(db: DbExecutor, workspaceId: string) {
           .returning();
         if (!row) throw new Error("falha ao registrar execução");
         return row;
+      },
+      /** Resposta do turno barrada depois (na hora de enviar): a execução guarda o motivo. */
+      setSkippedReason: async (id: string, reason: string) => {
+        const [row] = await db
+          .update(agentRuns)
+          .set({ skippedReason: reason, updatedAt: new Date() })
+          .where(and(eq(agentRuns.id, id), eq(agentRuns.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
       },
     },
   };

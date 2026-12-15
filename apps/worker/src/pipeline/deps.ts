@@ -29,6 +29,14 @@ export const DEFAULT_TIMING: PipelineTiming = {
   outboundBackoffMs: 2_000,
 };
 
+/** Pontos de teste para simular uma pessoa assumindo no meio do caminho (produção: vazio). */
+export type PipelineHooks = {
+  /** Depois das regras de envio relidas e antes de gravar qualquer coisa do turno. */
+  beforeCommit?: (conversationId: string) => Promise<void>;
+  /** No job `outbound`, antes das regras de envio da hora de entregar. */
+  beforeOutboundGate?: (messageId: string) => Promise<void>;
+};
+
 export type PipelineDeps = {
   db: Db;
   files: FileStore;
@@ -50,6 +58,7 @@ export type PipelineDeps = {
   timing: PipelineTiming;
   aborts: TurnAborts;
   now: () => Date;
+  hooks?: PipelineHooks;
 };
 
 /** O que a entrada de mensagens precisa (a API chama `ingestInbound` na Task 5). */

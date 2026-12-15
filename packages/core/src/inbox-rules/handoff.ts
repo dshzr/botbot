@@ -33,9 +33,22 @@ export type UnknownTurn = {
  * é a mensagem de "não sei" (sem espaços nas pontas, maiúscula ou acento); senão volta a 0.
  */
 export function nextUnknownStreak(prev: number, turn: UnknownTurn): number {
-  const expected = fold(turn.unknownAnswerMessage).trim();
-  const isUnknown = expected !== "" && fold(turn.replyText).trim() === expected;
+  const isUnknown = isUnknownReply(turn.replyText, turn.unknownAnswerMessage);
   return turn.handoff || isUnknown ? prev + 1 : 0;
+}
+
+/**
+ * A resposta é a mensagem de "não sei"? Mesma comparação do `nextUnknownStreak`: sem espaços nas
+ * pontas, maiúscula ou acento. Mensagem de "não sei" vazia nunca casa.
+ */
+export function isUnknownReply(replyText: string, unknownAnswerMessage: string): boolean {
+  const expected = fold(unknownAnswerMessage).trim();
+  return expected !== "" && fold(replyText).trim() === expected;
+}
+
+/** Dois textos iguais para o contato (sem espaços nas pontas, maiúscula ou acento)? */
+export function sameMessageText(a: string, b: string): boolean {
+  return fold(a).trim() === fold(b).trim();
 }
 
 /** A sequência atingiu o limite configurado? Limite nulo ou 0 desliga o gatilho. */

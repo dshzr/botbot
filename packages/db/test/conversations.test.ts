@@ -358,6 +358,10 @@ describe("mensagens", () => {
     expect(
       await ws.messages.setSendStatus(out.id, "enviada", { externalId: "wa-999" }),
     ).toMatchObject({ sendStatus: "enviada", sendError: null, externalId: "wa-999" });
+    // `cancelada`: barrada pelas regras; a coluna é text sem CHECK e aceita o valor novo.
+    expect(
+      await ws.messages.setSendStatus(out.id, "cancelada", { error: "conversa_com_humano" }),
+    ).toMatchObject({ sendStatus: "cancelada", sendError: "conversa_com_humano" });
   });
 
   it("recusa mensagem com caixa diferente da conversa", async () => {
@@ -437,6 +441,12 @@ describe("execuções ligadas à conversa", () => {
     // A coluna está gravada de fato (e com chave estrangeira para conversations).
     const [row] = await db.select().from(agentRuns).where(eq(agentRuns.id, run.id));
     expect(row?.conversationId).toBe(conversation.id);
+    // Motivo gravado depois (envio barrado na hora de entregar); outro workspace não altera.
+    const plain = await ws.runs.insert({ ...base, conversationId: conversation.id });
+    expect(await sb.runs.setSkippedReason(plain.id, "x")).toBeNull();
+    expect(await ws.runs.setSkippedReason(plain.id, "limite_por_hora")).toMatchObject({
+      skippedReason: "limite_por_hora",
+    });
   });
 });
 

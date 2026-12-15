@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   type InboxSchedule,
+  isUnknownReply,
   isWithinSchedule,
   keywordHandoff,
   nextUnknownStreak,
   previousConversationSummary,
   renderQuickReply,
+  sameMessageText,
   shouldBotReply,
   UNKNOWN_ANSWER_MESSAGE,
   unknownStreakTriggers,
@@ -239,6 +241,17 @@ describe("sequência de 'não sei'", () => {
     expect(unknownStreakTriggers(5, null)).toBe(false);
     expect(unknownStreakTriggers(5, undefined)).toBe(false);
     expect(unknownStreakTriggers(3, 3)).toBe(true);
+  });
+});
+
+describe("isUnknownReply e sameMessageText", () => {
+  it("compara como o nextUnknownStreak: sem espaço nas pontas, maiúscula ou acento", () => {
+    expect(isUnknownReply("  NÃO SEI RESPONDER.  ", "Não sei responder.")).toBe(true);
+    expect(isUnknownReply("nao sei responder.", "Não sei responder.")).toBe(true);
+    expect(isUnknownReply("Não sei responder isso.", "Não sei responder.")).toBe(false);
+    expect(isUnknownReply("", "")).toBe(false);
+    expect(sameMessageText(" Até logo! ", "ATE LOGO!")).toBe(true);
+    expect(sameMessageText("Até logo!", "Até mais!")).toBe(false);
   });
 });
 

@@ -14,10 +14,12 @@ import {
 import {
   type AttendantConfig,
   decryptSecret,
+  isUnknownReply,
   isWithinSchedule,
   keywordHandoff,
   nextUnknownStreak,
   previousConversationSummary,
+  sameMessageText,
   shouldBotReply,
   unknownStreakTriggers,
 } from "@botbot/core";
@@ -96,7 +98,11 @@ export async function botGate(
   conversationId: string,
   config: AttendantConfig,
   timezone: string,
-  opts: { excludeMessageId?: string; ignoreHumanState?: boolean } = {},
+  opts: {
+    excludeMessageId?: string;
+    /** Estado que este turno mesmo colocou (passagem ou encerramento): conta como `bot`. */
+    allowState?: "humano" | "encerrada";
+  } = {},
 ): Promise<Gate & { conversation: Conversation | null; inbox: Inbox | null }> {
   const conversation = await s.conversations.get(conversationId);
   const inbox = conversation ? await s.inboxes.get(conversation.inboxId) : null;
@@ -115,7 +121,7 @@ export async function botGate(
     mode: inbox.mode,
     withinSchedule: isWithinSchedule(inbox.schedule, timezone, now),
     conversationState:
-      opts.ignoreHumanState && conversation.state === "humano" ? "bot" : conversation.state,
+      opts.allowState && conversation.state === opts.allowState ? "bot" : conversation.state,
     repliesLastHour: replies,
     maxPerHour: config.safety.maxMessagesPerContactPerHour,
   });
@@ -137,12 +143,31 @@ export async function applyHandoff(
   conversationId: string,
   reason: string,
 ): Promise<boolean> {
+  const updated = await claimHandoff(s, conversationId, reason);
+  if (!updated) return false;
+  await finishHandoff(deps, s, inbox, updated, reason);
+  return true;
+}
+
+/** CAS `bot` → `humano`: `null` se a conversa já saiu do bot (pessoa assumiu, encerrou). */
+async function claimHandoff(s: Scoped, conversationId: string, reason: string) {
   const updated = await s.conversations.setState(conversationId, "humano", {
     handoffReason: reason,
     ifState: "bot",
   });
-  if (!updated) return false;
-  await s.conversations.update(conversationId, { unknownStreak: 0 });
+  if (updated) await s.conversations.update(conversationId, { unknownStreak: 0 });
+  return updated;
+}
+
+/** Depois do CAS: mensagem de passagem (sistema), eventos e o timer da volta automática. */
+async function finishHandoff(
+  deps: PipelineDeps | IngestDeps,
+  s: Scoped,
+  inbox: Inbox,
+  updated: Conversation,
+  reason: string,
+): Promise<void> {
+  const conversationId = updated.id;
   const text = inbox.handoffMessage.trim();
   if (text) await sendOutbound(deps, s, updated, { author: "system", text });
   await emit(deps, s.workspaceId, "conversation.handoff", { conversationId, reason });
@@ -154,7 +179,61 @@ export async function applyHandoff(
       inbox.autoReturnHours * HOUR_MS,
     );
   }
-  return true;
+}
+
+export type ClosedBy = "bot" | "human" | "system";
+
+/**
+ * CAS para `encerrada`. O bot só encerra conversa que ainda está com ele; pessoa ou sistema
+ * encerram de `bot` ou `humano`. `null` = já estava encerrada ou o estado mudou no meio.
+ */
+async function claimClose(s: Scoped, conversationId: string, by: ClosedBy) {
+  if (by === "bot")
+    return s.conversations.setState(conversationId, "encerrada", { ifState: "bot" });
+  const current = await s.conversations.get(conversationId);
+  if (!current || current.state === "encerrada") return null;
+  return s.conversations.setState(conversationId, "encerrada", { ifState: current.state });
+}
+
+/**
+ * Depois do CAS: despedida do atendente (`safety.farewellMessage`, autor sistema), a não ser que
+ * seja igual à resposta final que acabou de sair; e o evento da conversa.
+ */
+async function finishClose(
+  deps: PipelineDeps | IngestDeps,
+  s: Scoped,
+  closed: Conversation,
+  farewell: string | null | undefined,
+  finalReply: string | null,
+): Promise<void> {
+  const text = farewell?.trim();
+  if (text && !(finalReply && sameMessageText(finalReply, text))) {
+    await sendOutbound(deps, s, closed, { author: "system", text });
+  }
+  await emit(deps, s.workspaceId, "conversation.state", {
+    conversationId: closed.id,
+    state: "encerrada",
+  });
+  await emit(deps, s.workspaceId, "conversation.updated", { conversation: closed });
+}
+
+/**
+ * Encerra a conversa e envia a despedida do atendente. Reutilizável pelo botão "Encerrar" da API
+ * (Task 6). Devolve a conversa encerrada, ou `null` se não havia o que encerrar.
+ */
+export async function closeConversation(
+  deps: PipelineDeps | IngestDeps,
+  workspaceId: string,
+  conversationId: string,
+  by: ClosedBy,
+): Promise<Conversation | null> {
+  const s = scoped(deps.db, workspaceId);
+  const closed = await claimClose(s, conversationId, by);
+  if (!closed) return null;
+  const inbox = await s.inboxes.get(closed.inboxId);
+  const loaded = await loadAttendant(s, inbox?.attendantId ?? closed.attendantId);
+  await finishClose(deps, s, closed, loaded?.config.safety.farewellMessage, null);
+  return closed;
 }
 
 type Built = { row: ProviderRow; provider: ModelProvider; secret: string | null };
@@ -345,9 +424,9 @@ export async function conversationTurn(
       : null;
 
   /** Boas-vindas (só na primeira vez) e avisos, antes da resposta, pela mesma saída. */
-  const sendPreamble = async (withHandoff = false) => {
+  const sendPreamble = async (marks: { withHandoff?: boolean; withClose?: boolean } = {}) => {
     for (const text of [...(welcome ? [welcome] : []), ...notices]) {
-      await sendOutbound(deps, s, conversation, { author: "bot", text, withHandoff });
+      await sendOutbound(deps, s, conversation, { author: "bot", text, ...marks });
     }
   };
 
@@ -475,6 +554,7 @@ export async function conversationTurn(
     });
     return { lastInboundId };
   }
+  await deps.hooks?.beforeCommit?.(conversation.id);
   const current = after.conversation ?? conversation;
   const currentInbox = after.inbox ?? inbox;
 
@@ -492,30 +572,44 @@ export async function conversationTurn(
   if (!handoff && unknownStreakTriggers(streak, config.safety.handoff.afterUnknownAnswers)) {
     handoff = HANDOFF_REASONS.unknown;
   }
+  const closing = !handoff && result.close;
+  const runError = result.error != null ? redact(result.error) : null;
 
-  const run = await recordRun(ctx, {
-    ...runBase,
-    error: result.error != null ? redact(result.error) : null,
-  });
-  await s.conversations.update(conversation.id, { unknownStreak: handoff ? 0 : streak });
+  // 7. Passagem ou encerramento: troca o estado (CAS a partir de `bot`) ANTES de gravar ou
+  // enfileirar qualquer coisa. Se uma pessoa assumiu no meio, nada do bot sai.
+  let changed: Conversation | null = null;
+  if (handoff || closing) {
+    changed = handoff
+      ? await claimHandoff(s, conversation.id, handoff)
+      : await claimClose(s, conversation.id, "bot");
+    if (!changed) {
+      const latest = await s.conversations.get(conversation.id);
+      const reason = latest?.state === "encerrada" ? "conversa_encerrada" : "conversa_com_humano";
+      await skip(ctx, reason, { ...runBase, error: runError, skippedReason: reason });
+      return { lastInboundId };
+    }
+  } else {
+    await s.conversations.update(conversation.id, { unknownStreak: streak });
+  }
+  const run = await recordRun(ctx, { ...runBase, error: runError });
 
-  // 7. Respostas: boas-vindas e avisos antes; "não sei" com passagem vira só a mensagem de passagem.
-  await sendPreamble(handoff !== null);
+  // 8. Respostas: boas-vindas e avisos antes; "não sei" com passagem vira só a mensagem de passagem.
+  const marks = { withHandoff: handoff !== null, withClose: closing };
+  await sendPreamble(marks);
   const reply = result.replyText.trim();
-  const redundant = handoff !== null && reply === unknownMessage.trim();
-  if (reply && !redundant) {
+  const redundant = handoff !== null && isUnknownReply(reply, unknownMessage);
+  const sentReply = reply && !redundant ? reply : null;
+  if (sentReply) {
     await sendOutbound(deps, s, current, {
       author: "bot",
-      text: reply,
+      text: sentReply,
       agentRunId: run.id,
-      withHandoff: handoff !== null,
+      ...marks,
     });
   }
-  if (handoff) {
-    await applyHandoff(deps, s, currentInbox, conversation.id, handoff);
-  } else if (result.close) {
-    const closed = await s.conversations.setState(conversation.id, "encerrada", { ifState: "bot" });
-    if (closed) await emit(deps, s.workspaceId, "conversation.updated", { conversation: closed });
+  if (handoff && changed) await finishHandoff(deps, s, currentInbox, changed, handoff);
+  else if (closing && changed) {
+    await finishClose(deps, s, changed, config.safety.farewellMessage, sentReply);
   }
   return { lastInboundId };
 }

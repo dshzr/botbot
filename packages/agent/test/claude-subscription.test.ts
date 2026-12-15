@@ -30,6 +30,9 @@ import {
   type QueryFn,
 } from "../src/providers/claude-subscription/index.ts";
 
+/** Prazo do `listModels` no teste do CLI que trava (folga para subir o processo sob carga). */
+const LIST_MODELS_TEST_TIMEOUT_MS = 5_000;
+
 const root = mkdtempSync(join(tmpdir(), "botbot-claude-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -447,15 +450,18 @@ describe("listModels e testConnection", () => {
     const hang = join(root, "hang-claude.sh");
     writeFileSync(hang, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 600\n`, { mode: 0o755 });
     // `query` real do Agent SDK com um `claude` falso que nunca responde ao protocolo de controle.
+    // O prazo conta desde a chamada, e subir o SDK + o `sh` leva centenas de ms com a máquina
+    // carregada (suíte em paralelo): 500 ms vencia antes de o script gravar o PID. O prazo é folgado
+    // e o teste não depende dele: o script nunca responde, então o tempo esgota de qualquer jeito.
     const p = claudeSubscriptionProvider({
       dirs: { claude: claudeDir },
       bin: hang,
       cli,
       tmpRoot,
-      listModelsTimeoutMs: 500,
+      listModelsTimeoutMs: LIST_MODELS_TEST_TIMEOUT_MS,
     });
     await expect(p.listModels()).rejects.toThrow(/tempo esgotado/);
-    expect(existsSync(pidFile)).toBe(true);
+    expect(existsSync(pidFile), "o `claude` falso não chegou a subir dentro do prazo").toBe(true);
     const pid = Number(readFileSync(pidFile, "utf8"));
     const alive = () => {
       try {
@@ -465,10 +471,10 @@ describe("listModels e testConnection", () => {
         return false;
       }
     };
-    for (let i = 0; i < 100 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
+    for (let i = 0; i < 200 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
     expect(alive()).toBe(false);
     expect(readdirSync(tmpRoot).filter((n) => n.startsWith("botbot-claude-"))).toEqual([]);
-  }, 15_000);
+  }, 30_000);
 
   it("testConnection usa authStatus", async () => {
     const mk = (loggedIn: boolean) =>

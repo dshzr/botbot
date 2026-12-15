@@ -15,13 +15,17 @@ const id = z.uuid();
 export const InboundJobSchema = z.object({ workspaceId: id, conversationId: id });
 export type InboundJob = z.infer<typeof InboundJobSchema>;
 /**
- * `withHandoff`: resposta do turno que passou a conversa para humano. Ela sai mesmo com a conversa
- * já em `humano` (a passagem foi do próprio bot); modo da caixa e limite por hora valem igual.
+ * Marcas da resposta de um turno que mudou o estado da conversa (o próprio bot passou para humano
+ * ou encerrou). Cada uma libera só o estado daquele turno na verificação da hora de enviar; modo
+ * da caixa e limite por hora valem igual.
+ * - `withHandoff`: libera `humano`.
+ * - `withClose`: libera `encerrada` (nunca `humano`).
  */
 export const OutboundJobSchema = z.object({
   workspaceId: id,
   messageId: id,
   withHandoff: z.boolean().optional(),
+  withClose: z.boolean().optional(),
 });
 export type OutboundJob = z.infer<typeof OutboundJobSchema>;
 /** `since`: desde quando a conversa está sem resposta humana (ISO). */
