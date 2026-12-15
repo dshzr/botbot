@@ -246,7 +246,9 @@ test("clique na notificação troca a conversa aberta e falha de envio não vaza
       static permission = "granted";
       static requestPermission = async () => "granted";
       onclick: (() => void) | null = null;
-      constructor(readonly title: string) {
+      readonly title: string;
+      constructor(title: string) {
+        this.title = title;
         shown.push(this);
       }
       close() {}

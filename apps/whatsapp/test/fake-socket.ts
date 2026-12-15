@@ -25,7 +25,11 @@ export class FakeSocket implements WaSocket {
   /** Conexão caiu (o Baileys não reabre um socket fechado). */
   closed = false;
 
-  constructor(readonly auth: AuthenticationState) {}
+  readonly auth: AuthenticationState;
+
+  constructor(auth: AuthenticationState) {
+    this.auth = auth;
+  }
 
   ev = {
     on: <K extends keyof BaileysEventMap>(

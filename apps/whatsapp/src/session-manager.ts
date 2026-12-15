@@ -104,7 +104,10 @@ export class SessionManager {
   private closed = false;
   private readonly timers: Timers;
 
-  constructor(private readonly deps: SessionManagerDeps) {
+  private readonly deps: SessionManagerDeps;
+
+  constructor(deps: SessionManagerDeps) {
+    this.deps = deps;
     this.timers = deps.timers ?? {
       setTimeout: (fn, ms) => setTimeout(fn, ms),
       clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),

@@ -21,8 +21,10 @@ export const DELIVERY_FAILED = "Não foi possível entregar a mensagem.";
  */
 export class ChannelRateLimitedError extends Error {
   override name = "ChannelRateLimitedError";
-  constructor(readonly retryAt: Date) {
+  readonly retryAt: Date;
+  constructor(retryAt: Date) {
     super("limite de envios por hora atingido");
+    this.retryAt = retryAt;
   }
 }
 

@@ -7,7 +7,10 @@ class FakeSocket {
   onclose: ((ev: unknown) => void) | null = null;
   onerror: ((ev: unknown) => void) | null = null;
   closed: number | null = null;
-  constructor(readonly url: string) {}
+  readonly url: string;
+  constructor(url: string) {
+    this.url = url;
+  }
   close(code?: number) {
     this.closed = code ?? 1000;
   }
