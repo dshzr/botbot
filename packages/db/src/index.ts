@@ -18,6 +18,16 @@ export {
   sql,
 } from "drizzle-orm";
 export { createDb, type Db, type DbExecutor } from "./client.ts";
+export {
+  type Connector,
+  type ConnectorPatch,
+  type ConnectorSecretInput,
+  type ConnectorTool,
+  type ConnectorToolPatch,
+  ConnectorValidationError,
+  type NewConnector,
+  type NewConnectorTool,
+} from "./connectors.ts";
 export { newId } from "./ids.ts";
 export { migrationsFolder, runMigrations } from "./migrate.ts";
 export { getByPublicKey, getBySlug, type PublicInbox } from "./public.ts";

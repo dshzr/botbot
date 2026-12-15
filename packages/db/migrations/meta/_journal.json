@@ -57,6 +57,13 @@
       "when": 1797301617471,
       "tag": "0007_hot_veda",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797303296525,
+      "tag": "0008_connectors",
+      "breakpoints": true
     }
   ]
 }

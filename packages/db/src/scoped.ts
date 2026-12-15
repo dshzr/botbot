@@ -17,6 +17,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { DbExecutor } from "./client.ts";
+import { connectorRepos } from "./connectors.ts";
 import { aiModelsCache, aiProviders } from "./schema/ai.ts";
 import { attendants, attendantVersions } from "./schema/attendants.ts";
 import {
@@ -340,6 +341,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
   };
 
   return {
+    ...connectorRepos(db, workspaceId),
     workspaceId,
 
     /** O próprio workspace (nome, fuso e destino dos embeddings são editáveis). */

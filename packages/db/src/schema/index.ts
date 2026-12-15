@@ -1,6 +1,7 @@
 export * from "./ai.ts";
 export * from "./attendants.ts";
 export * from "./auth.ts";
+export * from "./connectors.ts";
 export * from "./conversations.ts";
 export * from "./inboxes.ts";
 export * from "./knowledge.ts";
