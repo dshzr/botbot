@@ -15,6 +15,10 @@ export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 /** Dia da semana (0 = domingo) → faixas. Dia sem faixa = fechado. */
 export type InboxSchedule = { days: Partial<Record<Weekday, ScheduleRange[]>> };
 
+export type WhatsappStatus =
+  "aguardando_leitura" | "conectado" | "reconectando" | "desconectado" | "banido";
+export type WhatsappAudience = "todos" | "fora_dos_contatos" | "lista";
+
 export type InboxConfig = {
   color?: string;
   position?: "left" | "right";
@@ -23,7 +27,43 @@ export type InboxConfig = {
   slug?: string;
   title?: string;
   description?: string;
+  /** WhatsApp: só leitura (o serviço escreve; o PATCH ignora). */
+  phone?: string | null;
+  displayName?: string | null;
+  status?: WhatsappStatus;
+  statusReason?: string | null;
+  /** WhatsApp: editáveis. */
+  maxSendsPerHour?: number;
+  staleReplyMinutes?: number;
+  audience?: WhatsappAudience;
+  allowList?: string[];
+  blockList?: string[];
 };
+
+/** Padrões do WhatsApp quando a caixa não define (os mesmos do servidor). */
+export const WHATSAPP_DEFAULTS = {
+  maxSendsPerHour: 200,
+  staleReplyMinutes: 15,
+  audience: "todos",
+} as const;
+
+export const AUDIENCE_OPTIONS: readonly {
+  value: WhatsappAudience;
+  title: string;
+  description: string;
+}[] = [
+  { value: "todos", title: "Todos", description: "O bot responde qualquer pessoa." },
+  {
+    value: "fora_dos_contatos",
+    title: "Fora dos meus contatos",
+    description: "Quem está na agenda do celular fica com a equipe.",
+  },
+  {
+    value: "lista",
+    title: "Só uma lista",
+    description: "O bot responde só os números da lista.",
+  },
+];
 
 /** GET /api/inboxes(/:id). */
 export type Inbox = {
@@ -138,6 +178,12 @@ export type InboxForm = {
   slug: string;
   title: string;
   description: string;
+  /** WhatsApp: números como texto; listas em E.164. */
+  maxSendsPerHour: string;
+  staleReplyMinutes: string;
+  audience: WhatsappAudience;
+  allowList: string[];
+  blockList: string[];
 };
 
 export function formFromInbox(inbox: Inbox): InboxForm {
@@ -158,21 +204,37 @@ export function formFromInbox(inbox: Inbox): InboxForm {
     slug: c.slug ?? "",
     title: c.title ?? "",
     description: c.description ?? "",
+    maxSendsPerHour: String(c.maxSendsPerHour ?? WHATSAPP_DEFAULTS.maxSendsPerHour),
+    staleReplyMinutes: String(c.staleReplyMinutes ?? WHATSAPP_DEFAULTS.staleReplyMinutes),
+    audience: c.audience ?? WHATSAPP_DEFAULTS.audience,
+    allowList: [...(c.allowList ?? [])],
+    blockList: [...(c.blockList ?? [])],
   };
 }
 
-/** Config do canal, INTEIRA (no PATCH ela substitui a anterior). Textos vazios ficam de fora. */
+/**
+ * Config do canal, INTEIRA (no PATCH ela substitui a anterior). Textos vazios ficam de fora. No
+ * WhatsApp, número, nome e status não vão: são do serviço e o servidor os preserva.
+ */
 export function configFromForm(form: InboxForm, channel: InboxChannel): InboxConfig {
   const text = (v: string) => (v.trim() === "" ? undefined : v.trim());
   const config: InboxConfig =
-    channel === "pagina_publica"
-      ? { slug: form.slug.trim(), title: text(form.title), description: text(form.description) }
-      : {
-          color: text(form.color),
-          position: form.position,
-          initialMessage: text(form.initialMessage),
-          allowedDomains: form.allowedDomains.map((d) => d.trim()).filter((d) => d !== ""),
-        };
+    channel === "whatsapp_qr"
+      ? {
+          maxSendsPerHour: Number(form.maxSendsPerHour),
+          staleReplyMinutes: Number(form.staleReplyMinutes),
+          audience: form.audience,
+          allowList: [...form.allowList],
+          blockList: [...form.blockList],
+        }
+      : channel === "pagina_publica"
+        ? { slug: form.slug.trim(), title: text(form.title), description: text(form.description) }
+        : {
+            color: text(form.color),
+            position: form.position,
+            initialMessage: text(form.initialMessage),
+            allowedDomains: form.allowedDomains.map((d) => d.trim()).filter((d) => d !== ""),
+          };
   return Object.fromEntries(
     Object.entries(config).filter(([, v]) => v !== undefined),
   ) as InboxConfig;
@@ -229,7 +291,12 @@ const MESSAGES = {
   color: "Use uma cor no formato #rrggbb.",
   handoffMessage: "Escreva a mensagem de passagem para humano.",
   domain: "Use só o domínio, como loja.com.br.",
+  maxSendsPerHour: "Use um número inteiro de 1 a 1.000.",
+  staleReplyMinutes: "Use um número inteiro de 1 a 1.440.",
+  phoneList: "Use números com DDI e DDD, como +55 11 98888-7777.",
 } as const;
+
+const E164 = /^\+[1-9]\d{9,14}$/;
 
 /** Validação no cliente; chave = caminho do campo (o mesmo que a API usa nos `issues`). */
 export function validateForm(form: InboxForm, channel: InboxChannel): FieldErrors {
@@ -246,7 +313,16 @@ export function validateForm(form: InboxForm, channel: InboxChannel): FieldError
       if (err) errors[`schedule.days.${day}.${i}`] = err;
     });
   }
-  if (channel === "pagina_publica") {
+  if (channel === "whatsapp_qr") {
+    if (!isInt(form.maxSendsPerHour, 1, 1000)) {
+      errors["config.maxSendsPerHour"] = MESSAGES.maxSendsPerHour;
+    }
+    if (!isInt(form.staleReplyMinutes, 1, 1440)) {
+      errors["config.staleReplyMinutes"] = MESSAGES.staleReplyMinutes;
+    }
+    if (form.allowList.some((p) => !E164.test(p))) errors["config.allowList"] = MESSAGES.phoneList;
+    if (form.blockList.some((p) => !E164.test(p))) errors["config.blockList"] = MESSAGES.phoneList;
+  } else if (channel === "pagina_publica") {
     if (!SLUG_PATTERN.test(form.slug.trim())) errors["config.slug"] = MESSAGES.slug;
   } else {
     if (form.color.trim() !== "" && !COLOR.test(form.color.trim())) {
@@ -262,6 +338,8 @@ export function validateForm(form: InboxForm, channel: InboxChannel): FieldError
 /** Caminho de um `issue` da API → campo da tela. */
 function fieldOfIssue(path: string): string {
   if (path.startsWith("config.allowedDomains")) return "config.allowedDomains";
+  if (path.startsWith("config.allowList")) return "config.allowList";
+  if (path.startsWith("config.blockList")) return "config.blockList";
   if (/^schedule\.days\.\d\.\d+/.test(path)) return path.split(".").slice(0, 4).join(".");
   if (path.startsWith("schedule")) return "schedule";
   return path;
@@ -275,6 +353,11 @@ const ISSUE_MESSAGES: Record<string, string> = {
   "config.slug": MESSAGES.slug,
   "config.color": MESSAGES.color,
   "config.allowedDomains": MESSAGES.domain,
+  "config.maxSendsPerHour": MESSAGES.maxSendsPerHour,
+  "config.staleReplyMinutes": MESSAGES.staleReplyMinutes,
+  "config.audience": "Escolha quem o bot atende.",
+  "config.allowList": MESSAGES.phoneList,
+  "config.blockList": MESSAGES.phoneList,
   "config.title": "No máximo 100 caracteres.",
   "config.description": "No máximo 500 caracteres.",
   "config.initialMessage": "No máximo 500 caracteres.",

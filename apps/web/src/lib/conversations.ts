@@ -8,7 +8,8 @@ import type { InboxChannel } from "./inboxes";
 
 export type ConversationState = "bot" | "humano" | "encerrada";
 export type Author = "contact" | "bot" | "human" | "system";
-export type SendStatus = "pendente" | "enviada" | "erro" | "cancelada";
+/** `aguardando_limite`: o limite de envios por hora da caixa (WhatsApp) está cheio; a mensagem espera. */
+export type SendStatus = "pendente" | "aguardando_limite" | "enviada" | "erro" | "cancelada";
 
 /** Item de GET /api/conversations. */
 export type ConversationItem = {

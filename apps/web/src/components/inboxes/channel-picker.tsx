@@ -3,7 +3,7 @@
 import { cn } from "cn";
 import { Globe, type LucideIcon, MessageCircle, MessageSquareCode } from "lucide-react";
 
-export type PickableChannel = "widget" | "pagina_publica";
+export type PickableChannel = "widget" | "pagina_publica" | "whatsapp_qr";
 
 type Option = {
   id: string;
@@ -36,7 +36,7 @@ const OPTIONS: readonly Option[] = [
     label: "WhatsApp (QR code)",
     description: "Conecte um número lendo o QR code.",
     icon: MessageCircle,
-    badge: "No próximo plano",
+    channel: "whatsapp_qr",
   },
   ...["Instagram", "E-mail", "Telegram", "WhatsApp oficial", "Z-API", "UAZAPI", "Evolution"].map(
     (label): Option => ({
@@ -49,7 +49,7 @@ const OPTIONS: readonly Option[] = [
   ),
 ];
 
-/** Escolha do canal da caixa nova: Widget e Página pública ativos; o resto desabilitado. */
+/** Escolha do canal da caixa nova: Widget, Página pública e WhatsApp ativos; o resto desabilitado. */
 export function ChannelPicker({ onPick }: { onPick: (channel: PickableChannel) => void }) {
   return (
     <ul aria-label="Canais" className="grid gap-2 sm:grid-cols-2">
