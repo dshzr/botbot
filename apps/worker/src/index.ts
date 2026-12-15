@@ -15,7 +15,7 @@ import {
   createValkey,
   eventsChannel,
 } from "@botbot/queue";
-import { loadEnv } from "./env.ts";
+import { connectorFetchFor, loadEnv } from "./env.ts";
 import { createLogger } from "./logger.ts";
 import { DEFAULT_TIMING } from "./pipeline/deps.ts";
 import { createTurnAborts } from "./pipeline/events.ts";
@@ -31,6 +31,7 @@ const env = loadEnv();
 const log = createLogger(env);
 const db = createDb(env.DATABASE_URL);
 const files = createDiskStore(env.FILES_DIR);
+const connectorFetch = connectorFetchFor(env);
 const keys = loadMasterKeys(process.env);
 const queue = createKnowledgeQueue(env.VALKEY_URL);
 const pipelineQueues = createPipelineQueues(env.VALKEY_URL);
@@ -85,6 +86,7 @@ const pipeline = await startPipelineWorkers(
     timing: DEFAULT_TIMING,
     aborts: createTurnAborts(),
     now: () => new Date(),
+    ...(connectorFetch ? { connectorFetch } : {}),
   },
   env.VALKEY_URL,
   { outboundConcurrency: env.OUTBOUND_CONCURRENCY },

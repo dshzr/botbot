@@ -43,6 +43,7 @@ describe("validação do ambiente", () => {
       EMBEDDINGS_FAKE,
       AGENT_SUBSCRIPTIONS_FAKE,
       SETUP_TOKEN: _t,
+      CONNECTOR_TEST_ALLOW_ADDRESSES: _c,
       ...rest
     } = testEnv();
     return { ...rest, DATABASE_URL: "postgres://u:p@localhost:5432/db" } as NodeJS.ProcessEnv;
