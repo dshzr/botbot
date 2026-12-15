@@ -18,7 +18,7 @@ function adminUrl(): string {
 }
 
 /** Cria um banco temporário por arquivo de teste, com migrations, e o remove no fim. */
-export function useTestDb(): { db: () => Db } {
+export function useTestDb(): { db: () => Db; url: () => string } {
   const admin = adminUrl();
   const name = `botbot_test_${randomBytes(6).toString("hex")}`;
   const testUrl = new URL(admin);
@@ -40,7 +40,7 @@ export function useTestDb(): { db: () => Db } {
     await sql.end();
   });
 
-  return { db: () => db };
+  return { db: () => db, url: () => testUrl.toString() };
 }
 
 export async function makeWorkspace(db: Db, name = "Workspace") {

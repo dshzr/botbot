@@ -1,6 +1,6 @@
 import type { FileStore } from "./common.ts";
 import { createDiskStore } from "./disk.ts";
-import { createS3Store } from "./s3.ts";
+import { createS3Store, type S3StoreOptions } from "./s3.ts";
 
 export {
   FileNotFoundError,
@@ -9,7 +9,13 @@ export {
   InvalidFileKeyError,
 } from "./common.ts";
 export { createDiskStore } from "./disk.ts";
-export { createS3Store, type S3StoreOptions } from "./s3.ts";
+export {
+  createS3Bucket,
+  createS3Store,
+  type S3Bucket,
+  type S3ObjectInfo,
+  type S3StoreOptions,
+} from "./s3.ts";
 
 /** Variáveis de ambiente que escolhem e configuram o armazenamento. */
 export interface FileStoreEnv {
@@ -37,6 +43,26 @@ export function missingS3Vars(env: Partial<Record<string, unknown>>): string[] {
     const v = env[name];
     return typeof v !== "string" || v.trim() === "";
   });
+}
+
+/**
+ * Opções do S3 a partir das `S3_*`, trocando o bucket (o backup usa `BACKUP_BUCKET`).
+ * Lança citando só os nomes das variáveis que faltam.
+ */
+export function s3OptionsFromEnv(
+  env: Omit<FileStoreEnv, "FILES_DIR" | "FILES_DRIVER">,
+  bucket = env.S3_BUCKET,
+): S3StoreOptions {
+  const missing = missingS3Vars({ ...env, S3_BUCKET: bucket } as Record<string, unknown>);
+  if (missing.length > 0) throw new Error(`o S3 exige as variáveis: ${missing.join(", ")}`);
+  return {
+    endpoint: env.S3_ENDPOINT as string,
+    region: env.S3_REGION?.trim() || "us-east-1",
+    bucket: bucket as string,
+    accessKeyId: env.S3_ACCESS_KEY_ID as string,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY as string,
+    forcePathStyle: true,
+  };
 }
 
 /** Cria o armazenamento escolhido por `FILES_DRIVER`. */
