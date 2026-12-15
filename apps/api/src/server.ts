@@ -47,6 +47,7 @@ import { whatsappRoutes } from "./routes/whatsapp.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
 import { wsRoutes } from "./routes/ws.ts";
 import type { ApiPipelineDeps, ApiQueues } from "./services/conversations.ts";
+import { type CopilotAccess, memoryCopilotAccess } from "./services/copilot/access.ts";
 import type { CopilotRunner } from "./services/copilot/runner.ts";
 import { copilotCatalog } from "./services/copilot-tools/catalog.ts";
 import { createInternalSessions, type InternalSessions } from "./services/copilot-tools/inject.ts";
@@ -140,6 +141,8 @@ export type ServerDeps = {
     /** Sessões internas das ferramentas (testes conferem que nada fica aberto). */
     sessions?: InternalSessions;
     onRunner?: (runner: CopilotRunner) => void;
+    /** Ativação (P8-12). Padrão provisório: em memória, até o T2 entregar a do banco. */
+    access?: CopilotAccess;
   };
 };
 
@@ -361,6 +364,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     sessions: internalSessions,
     catalog: cp.catalog ?? copilotCatalog,
     emit: (workspaceId, frame) => hub.toOwners(workspaceId, frame),
+    access: cp.access ?? memoryCopilotAccess(),
     ...(cp.maxToolCalls !== undefined ? { maxToolCalls: cp.maxToolCalls } : {}),
     ...(cp.timeoutMs !== undefined ? { timeoutMs: cp.timeoutMs } : {}),
     ...(cp.onRunner ? { onRunner: cp.onRunner } : {}),
