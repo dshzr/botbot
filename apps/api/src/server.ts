@@ -30,6 +30,7 @@ import { attendantRoutes } from "./routes/attendants.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { connectorRoutes } from "./routes/connectors.ts";
 import { conversationRoutes } from "./routes/conversations.ts";
+import { copilotRoutes } from "./routes/copilot.ts";
 import { embeddingRoutes } from "./routes/embedding.ts";
 import { faqRoutes } from "./routes/faqs.ts";
 import { inboxRoutes } from "./routes/inboxes.ts";
@@ -47,7 +48,10 @@ import { whatsappRoutes } from "./routes/whatsapp.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
 import { wsRoutes } from "./routes/ws.ts";
 import type { ApiPipelineDeps, ApiQueues } from "./services/conversations.ts";
-import { createInternalGrants, type InternalGrants } from "./services/internal-grants.ts";
+import type { CopilotRunner } from "./services/copilot/runner.ts";
+import { copilotCatalog } from "./services/copilot-tools/catalog.ts";
+import { createInternalSessions, type InternalSessions } from "./services/copilot-tools/inject.ts";
+import type { CopilotTool } from "./services/copilot-tools/types.ts";
 import type { Enqueue, UrlLookup } from "./services/knowledge.ts";
 import {
   createSubscriptionManager,
@@ -131,6 +135,15 @@ export type ServerDeps = {
     /** Padrão `whatsapp:test`; só vale com `WHATSAPP_FAKE_SOCKET=1` e `NODE_ENV=test`. */
     testChannel?: string;
   };
+  /** Copiloto do dono (Plano 8). Testes trocam o catálogo e encurtam os limites. */
+  copilot?: {
+    catalog?: readonly CopilotTool[];
+    maxToolCalls?: number;
+    timeoutMs?: number;
+    /** Sessões internas das ferramentas (testes conferem que nada fica aberto). */
+    sessions?: InternalSessions;
+    onRunner?: (runner: CopilotRunner) => void;
+  };
 };
 
 /** Saída do build do `@botbot/widget` no monorepo. */
@@ -143,8 +156,6 @@ declare module "fastify" {
   interface FastifyInstance {
     /** Hub de tempo real do processo (estatísticas usadas nos testes). */
     realtime: Pick<Hub, "stats">;
-    /** Passes internos das ferramentas do catálogo do Copiloto (MCP e runtime). */
-    internalGrants: InternalGrants;
   }
 }
 
@@ -191,9 +202,9 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       socket.terminate();
     },
   });
-  const grants = createInternalGrants();
-  app.decorate("internalGrants", grants);
-  app.register(sessionPlugin, { auth, db, webUrl: env.WEB_URL, grants });
+  const cp = deps.copilot ?? {};
+  const internalSessions = cp.sessions ?? createInternalSessions();
+  app.register(sessionPlugin, { auth, db, webUrl: env.WEB_URL, internal: internalSessions });
   app.register(authRoutes, { auth, env });
   app.register(setupRoutes, { db, auth, env });
   app.register(meRoutes);
@@ -345,6 +356,18 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     keys: deps.keys,
     ...(deps.connectorFetch ? { connectorFetch: deps.connectorFetch } : {}),
   });
+  app.register(copilotRoutes, {
+    db,
+    keys: deps.keys,
+    env,
+    createProvider: makeProvider,
+    sessions: internalSessions,
+    catalog: cp.catalog ?? copilotCatalog,
+    emit: (workspaceId, frame) => hub.toOwners(workspaceId, frame),
+    ...(cp.maxToolCalls !== undefined ? { maxToolCalls: cp.maxToolCalls } : {}),
+    ...(cp.timeoutMs !== undefined ? { timeoutMs: cp.timeoutMs } : {}),
+    ...(cp.onRunner ? { onRunner: cp.onRunner } : {}),
+  });
   app.register(playgroundRoutes, {
     db,
     keys: deps.keys,
@@ -358,7 +381,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   app.register(mcpRoutes, {
     db,
-    grants,
+    sessions: internalSessions,
     ...(deps.mcpRateLimitPerMin !== undefined ? { rateLimitPerMin: deps.mcpRateLimitPerMin } : {}),
   });
 

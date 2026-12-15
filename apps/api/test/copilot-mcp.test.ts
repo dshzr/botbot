@@ -1,15 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { memberships, scoped, user } from "@botbot/db";
+import { memberships, scoped, sql, user } from "@botbot/db";
 import { makeWorkspace } from "@botbot/db/testing";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { MCP_PATH } from "../src/routes/mcp.ts";
 import { copilotCredentials } from "../src/services/copilot-credentials.ts";
+import { createInternalSessions } from "../src/services/copilot-tools/inject.ts";
 import { useOwner, useTestServer } from "./helpers.ts";
 
 const RATE = 40;
-const s = useTestServer({}, { mcpRateLimitPerMin: RATE });
+const sessions = createInternalSessions();
+const s = useTestServer({}, { mcpRateLimitPerMin: RATE, copilot: { sessions } });
 const o = useOwner(s);
 
 let base = "";
@@ -155,6 +157,13 @@ describe("MCP interno do Botbot", () => {
     expect((await raw(turn.token, listBody)).status).toBe(401);
   });
 
+  it("dono que saiu do workspace da credencial → 401", async () => {
+    const turn = await turnToken(other.user, other.ws);
+    expect((await raw(turn.token, listBody)).status).toBe(200);
+    await s.db().delete(memberships).where(sql`${memberships.userId} = ${other.user}`);
+    expect((await raw(turn.token, listBody)).status).toBe(401);
+  });
+
   it("desativar o Copiloto no meio do turno: a próxima chamada leva 401", async () => {
     const turn = await turnToken();
     const client = await connect(turn.token);
@@ -201,6 +210,6 @@ describe("MCP interno do Botbot", () => {
       expect(texts.join("\n")).not.toContain(token);
     }
     expect(s.logs.text).not.toContain("bb_cop_");
-    expect(s.app().internalGrants.size).toBe(0);
+    expect(sessions.size()).toBe(0);
   });
 });

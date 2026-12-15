@@ -9,14 +9,15 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
+import { findMembershipOf, findUserProfile } from "../services/bootstrap.ts";
 import { type CopilotIdentity, verifyCopilotCredential } from "../services/copilot-credentials.ts";
 import {
   copilotCatalog,
   findCopilotTool,
   runCopilotTool,
 } from "../services/copilot-tools/catalog.ts";
+import { createOwnerInjector, type InternalSessions } from "../services/copilot-tools/inject.ts";
 import type { CopilotTool, CopilotToolResult } from "../services/copilot-tools/types.ts";
-import { grantInject, type InternalGrants } from "../services/internal-grants.ts";
 
 /**
  * MCP INTERNO do Botbot (P8-11 + P8-12): o mesmo catálogo do Copiloto servido em Streamable HTTP
@@ -31,7 +32,8 @@ export const MCP_RATE_LIMIT_PER_MIN = 120;
 
 export type McpRouteOptions = {
   db: Db;
-  grants: InternalGrants;
+  /** Sessões internas do `app.inject` (as mesmas do runtime do Copiloto, P8-13). */
+  sessions: InternalSessions;
   /** Limite de chamadas por credencial e minuto (padrão 120; os testes baixam). */
   rateLimitPerMin?: number;
   /** Relógio (testes). */
@@ -96,6 +98,21 @@ const toCallResult = (result: CopilotToolResult): CallToolResult => ({
   isError: !result.ok,
 });
 
+type OwnerSession = Parameters<typeof createOwnerInjector>[2];
+
+/** Sessão do dono da credencial; usuário que saiu do workspace da credencial → `null`. */
+async function ownerSession(db: Db, identity: CopilotIdentity): Promise<OwnerSession | null> {
+  const [member, profile] = await Promise.all([
+    findMembershipOf(db, identity.userId),
+    findUserProfile(db, identity.userId),
+  ]);
+  if (!member || !profile || member.workspace.id !== identity.workspaceId) return null;
+  return {
+    ctx: { userId: identity.userId, workspaceId: identity.workspaceId, role: member.role },
+    identity: { user: profile, workspace: member.workspace },
+  };
+}
+
 /** Tira `confirmar` dos argumentos e diz se veio `true`. */
 function splitConfirm(raw: unknown): { args: Record<string, unknown>; confirmed: boolean } {
   const obj = raw && typeof raw === "object" ? { ...(raw as Record<string, unknown>) } : {};
@@ -109,7 +126,11 @@ export async function mcpRoutes(app: FastifyInstance, opts: McpRouteOptions) {
   const allow = createRateLimiter(opts.rateLimitPerMin ?? MCP_RATE_LIMIT_PER_MIN, now);
   const tools = copilotCatalog.map(toMcpTool);
 
-  function buildServer(identity: CopilotIdentity, log: { info: (o: object, m: string) => void }) {
+  function buildServer(
+    identity: CopilotIdentity,
+    session: OwnerSession,
+    log: { info: (o: object, m: string) => void },
+  ) {
     const server = new Server(
       { name: "botbot", version: "1.0.0" },
       {
@@ -155,20 +176,13 @@ export async function mcpRoutes(app: FastifyInstance, opts: McpRouteOptions) {
           mensagem: `Ação sensível, não executada: ${efeito}. Confirme com o dono e chame de novo com confirmar: true.`,
         });
       }
-      const key = opts.grants.issue({
-        userId: identity.userId,
-        workspaceId: identity.workspaceId,
-      });
+      const injector = createOwnerInjector(app, opts.sessions, session, null);
       try {
-        const result = await runCopilotTool(
-          t,
-          { inject: grantInject(app, key), workspaceId: identity.workspaceId, threadId: null },
-          args,
-        );
+        const result = await runCopilotTool(t, injector.ctx, args);
         audit(result.ok ? "ok" : result.erro);
         return toCallResult(result);
       } finally {
-        opts.grants.revoke(key);
+        injector.close();
       }
     });
     return server;
@@ -179,7 +193,8 @@ export async function mcpRoutes(app: FastifyInstance, opts: McpRouteOptions) {
     const token =
       typeof header === "string" && header.startsWith("Bearer ") ? header.slice(7).trim() : "";
     const identity = token ? await verifyCopilotCredential(opts.db, token) : null;
-    if (!identity) {
+    const session = identity ? await ownerSession(opts.db, identity) : null;
+    if (!identity || !session) {
       return reply
         .code(401)
         .header("www-authenticate", 'Bearer realm="botbot-mcp"')
@@ -203,7 +218,7 @@ export async function mcpRoutes(app: FastifyInstance, opts: McpRouteOptions) {
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
     });
-    const server = buildServer(identity, request.log);
+    const server = buildServer(identity, session, request.log);
     try {
       await server.connect(transport);
       const res = await transport.handleRequest(webRequest, { parsedBody: request.body });

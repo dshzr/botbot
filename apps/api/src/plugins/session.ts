@@ -3,13 +3,11 @@ import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
 import { AUTH_BASE_PATH, type Auth } from "../auth.ts";
+import { findMembershipOf, type Identity, type Role } from "../services/bootstrap.ts";
 import {
-  findMembershipOf,
-  findUserProfile,
-  type Identity,
-  type Role,
-} from "../services/bootstrap.ts";
-import { INTERNAL_GRANT_HEADER, type InternalGrants } from "../services/internal-grants.ts";
+  INTERNAL_SESSION_HEADER,
+  type InternalSessions,
+} from "../services/copilot-tools/inject.ts";
 
 export type RequestCtx = { userId: string; workspaceId: string; role: Role };
 
@@ -30,6 +28,11 @@ declare module "fastify" {
      */
     publicCors?: boolean;
   }
+}
+
+/** A requisição veio de uma ferramenta do Copiloto/MCP (`app.inject` com sessão interna). */
+export function isInternalRequest(request: FastifyRequest): boolean {
+  return request.headers[INTERNAL_SESSION_HEADER] !== undefined;
 }
 
 /**
@@ -59,8 +62,8 @@ export const sessionPlugin = fp<{
   auth: Auth;
   db: Db;
   webUrl: string;
-  /** Passes internos (`app.inject` das ferramentas do catálogo); ver `internal-grants.ts`. */
-  grants?: InternalGrants;
+  /** Sessões internas das ferramentas do Copiloto (P8-2). */
+  internal?: InternalSessions;
 }>(async (app, opts) => {
   const { auth, db } = opts;
   const webOrigin = new URL(opts.webUrl).origin;
@@ -97,21 +100,14 @@ export const sessionPlugin = fp<{
     // Preflight do CORS: o @fastify/cors responde antes; aqui só por garantia.
     if (request.method === "OPTIONS" && request.headers["access-control-request-method"]) return;
 
-    // Pedido interno com passe (só `app.inject` do próprio processo conhece o valor): mesma
-    // identidade da credencial, conferindo que o usuário segue no MESMO workspace.
-    const grantKey = request.headers[INTERNAL_GRANT_HEADER];
-    if (grantKey !== undefined) {
-      const grant = typeof grantKey === "string" ? opts.grants?.get(grantKey) : null;
-      if (!grant) return reply.code(401).send({ error: "unauthorized" });
-      const [member, profile] = await Promise.all([
-        findMembershipOf(db, grant.userId),
-        findUserProfile(db, grant.userId),
-      ]);
-      if (!member || !profile || member.workspace.id !== grant.workspaceId) {
-        return reply.code(401).send({ error: "unauthorized" });
-      }
-      request.ctx = { userId: grant.userId, workspaceId: member.workspace.id, role: member.role };
-      request.identity = { user: profile, workspace: member.workspace };
+    // Ferramenta do Copiloto/MCP: sessão interna do dono, só em memória e só durante o turno.
+    const internalToken = request.headers[INTERNAL_SESSION_HEADER];
+    if (internalToken !== undefined) {
+      const session =
+        typeof internalToken === "string" ? (opts.internal?.resolve(internalToken) ?? null) : null;
+      if (!session) return reply.code(401).send({ error: "unauthorized" });
+      request.ctx = session.ctx;
+      request.identity = session.identity;
       return;
     }
 
