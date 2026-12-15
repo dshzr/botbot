@@ -99,6 +99,14 @@ export async function enqueueKnowledge(
 }
 
 export {
+  BACKUP_QUEUE,
+  BACKUP_SCHEDULER_ID,
+  type BackupQueue,
+  type BackupSchedule,
+  createBackupQueue,
+  scheduleDailyBackup,
+} from "./backup.ts";
+export {
   type BotbotEvent,
   createValkey,
   DEFAULT_EVENTS_CHANNEL,

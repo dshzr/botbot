@@ -3,6 +3,15 @@ import { fileURLToPath } from "node:url";
 import { missingS3Vars } from "@botbot/files";
 import { z } from "zod";
 
+function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 const EnvSchema = z
@@ -24,6 +33,22 @@ const EnvSchema = z
     S3_BUCKET: z.string().optional(),
     S3_ACCESS_KEY_ID: z.string().optional(),
     S3_SECRET_ACCESS_KEY: z.string().optional(),
+    /** Backup diário do Postgres (+ espelho dos arquivos) no MinIO; exige as S3_*. */
+    BACKUP_ENABLED: z
+      .enum(["true", "false", "1", "0"], { message: "use true ou false" })
+      .default("false")
+      .transform((v) => v === "true" || v === "1"),
+    /** Cron de 5 campos do backup (padrão 03:00 todo dia). */
+    BACKUP_CRON: z.string().default("0 3 * * *"),
+    /** Fuso do cron e da data no nome do dump. */
+    BACKUP_TZ: z
+      .string()
+      .default("America/Sao_Paulo")
+      .refine(isValidTimeZone, { message: "fuso horário desconhecido (ex.: America/Sao_Paulo)" }),
+    /** Bucket dos backups (separado do de arquivos). */
+    BACKUP_BUCKET: z.string().default("backups"),
+    /** Caminho do `pg_dump` (padrão: o do PATH). */
+    PG_DUMP_BIN: z.string().default("pg_dump"),
     /** Raiz dos dados (as credenciais das assinaturas ficam aqui); a mesma da API. */
     BOTBOT_DATA_DIR: z
       .string()
@@ -45,6 +70,18 @@ const EnvSchema = z
       // Só o nome da variável vai na mensagem, nunca o valor.
       for (const name of missingS3Vars(env)) {
         ctx.addIssue({ code: "custom", path: [name], message: "obrigatória com FILES_DRIVER=s3" });
+      }
+    }
+    if (env.BACKUP_ENABLED) {
+      for (const name of missingS3Vars(env)) {
+        // S3_BUCKET é o bucket dos arquivos; o backup usa BACKUP_BUCKET, mas o S3 em si precisa existir.
+        if (name === "S3_BUCKET") continue;
+        if (env.FILES_DRIVER === "s3") continue; // já apontado acima
+        ctx.addIssue({
+          code: "custom",
+          path: [name],
+          message: "obrigatória com BACKUP_ENABLED=true",
+        });
       }
     }
     for (const key of ["CLAUDE_BIN", "CODEX_BIN"] as const) {

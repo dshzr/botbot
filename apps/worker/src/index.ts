@@ -2,15 +2,18 @@ import { createGuardedFetch, createProvider } from "@botbot/agent";
 import { defaultChannelRegistry, registerChannel, webChannel } from "@botbot/channels";
 import { loadMasterKeys } from "@botbot/core";
 import { createDb } from "@botbot/db";
-import { createFileStore } from "@botbot/files";
+import { createFileStore, createS3Bucket, s3OptionsFromEnv } from "@botbot/files";
 import {
   closePipelineQueues,
+  createBackupQueue,
   createKnowledgeQueue,
   createPipelineQueues,
   createValkey,
   eventsChannel,
+  scheduleDailyBackup,
 } from "@botbot/queue";
 import { loadEnv } from "./env.ts";
+import { startBackupWorker } from "./jobs/backup.ts";
 import { createLogger } from "./logger.ts";
 import { DEFAULT_TIMING } from "./pipeline/deps.ts";
 import { createTurnAborts } from "./pipeline/events.ts";
@@ -81,6 +84,36 @@ const pipeline = await startPipelineWorkers(
   env.VALKEY_URL,
 );
 log.info("worker do atendimento no ar");
+
+// Backup diário: com BACKUP_ENABLED=false nada é agendado (e um agendamento antigo é removido).
+const backupQueue = createBackupQueue(env.VALKEY_URL);
+backupQueue.on("error", (err) => log.error({ errorType: err.name }, "erro na fila de backup"));
+await scheduleDailyBackup(backupQueue, {
+  enabled: env.BACKUP_ENABLED,
+  cron: env.BACKUP_CRON,
+  tz: env.BACKUP_TZ,
+});
+const backupWorker = env.BACKUP_ENABLED
+  ? startBackupWorker(
+      {
+        databaseUrl: env.DATABASE_URL,
+        pgDumpBin: env.PG_DUMP_BIN,
+        tz: env.BACKUP_TZ,
+        // Dumps grandes: até 10 min por requisição ao MinIO.
+        backups: createS3Bucket({
+          ...s3OptionsFromEnv(env, env.BACKUP_BUCKET),
+          requestTimeoutMs: 600_000,
+        }),
+        mirrorSource: env.FILES_DRIVER === "s3" ? createS3Bucket(s3OptionsFromEnv(env)) : null,
+        log,
+      },
+      env.VALKEY_URL,
+    )
+  : null;
+log.info(
+  env.BACKUP_ENABLED ? { cron: env.BACKUP_CRON, tz: env.BACKUP_TZ } : {},
+  env.BACKUP_ENABLED ? "backup diário agendado" : "backup diário desligado (BACKUP_ENABLED=false)",
+);
 // O E2E espera esta linha para começar (a fila `knowledge` e as do atendimento já estão de pé).
 log.info("worker de conhecimento no ar");
 
@@ -90,7 +123,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     try {
       await pipeline.close();
       await worker.close();
-      await Promise.all([queue.close(), closePipelineQueues(pipelineQueues)]);
+      await backupWorker?.close();
+      await Promise.all([queue.close(), backupQueue.close(), closePipelineQueues(pipelineQueues)]);
       await valkey.quit();
       await db.close();
       process.exit(0);
