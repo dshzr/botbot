@@ -101,7 +101,7 @@ async function setup() {
       urlTemplate: `http://api.exemplo.test:${port}/pedidos`,
       headers: [],
       bodyTemplate: { pedido: "{{pedido}}" },
-      timeoutMs: 5_000,
+      timeoutMs: 25_000,
     },
     {
       name: "desligada",
@@ -150,6 +150,9 @@ describe("buildConnectorTools", () => {
     expect(Object.keys(tools).sort()).toEqual(["loja__criar", "loja__pedido"]);
     expect(tools.loja__pedido?.reuseOnRetry).toBe(false);
     expect(tools.loja__criar?.reuseOnRetry).toBe(true);
+    // Tempo limite da linha: o turno usa timeoutMs + 2 s como teto (não os 20 s padrão).
+    expect(tools.loja__criar?.timeoutMs).toBe(25_000);
+    expect(tools.loja__pedido?.timeoutMs).toBe(5_000);
   });
 
   it("chama o servidor com o segredo, que não aparece no resultado; segredos expostos para saneamento", async () => {
@@ -238,6 +241,7 @@ describe("buildConnectorTools", () => {
     ]);
     expect(Object.keys(tools).sort()).toEqual(["agenda__eco", "agenda__segredo"]);
     expect(tools.agenda__eco?.reuseOnRetry).toBe(true);
+    expect(tools.agenda__eco?.timeoutMs).toBe(10_000);
     expect(await tools.agenda__eco?.execute({ texto: "oi" })).toEqual({ conteudo: "eco: oi" });
     const leaked = await tools.agenda__segredo?.execute({});
     expect(JSON.stringify(leaked)).not.toContain(MCP_TOKEN);

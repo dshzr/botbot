@@ -298,7 +298,10 @@ export async function playgroundRoutes(
     } finally {
       clearInterval(ping);
       await mcpPool.closeAll().catch((err) => {
-        request.log.warn({ err }, "playground: falha ao fechar sessões MCP");
+        request.log.warn(
+          { errorType: err instanceof Error ? err.name : typeof err },
+          "playground: falha ao fechar sessões MCP",
+        );
       });
     }
     const durationMs = Math.round(performance.now() - started);

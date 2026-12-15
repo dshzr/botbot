@@ -159,7 +159,11 @@ export async function buildConnectorTools(
             timeoutMs: row.timeoutMs,
             allowedHosts: connector.allowedHosts,
           };
-          bot = { ...buildHttpTool(def, secrets, toolDeps), reuseOnRetry: row.method !== "GET" };
+          bot = {
+            ...buildHttpTool(def, secrets, toolDeps),
+            reuseOnRetry: row.method !== "GET",
+            timeoutMs: row.timeoutMs,
+          };
           used = row.headers.flatMap((h) =>
             h.secretRef && secrets[h.secretRef] ? [secrets[h.secretRef] as string] : [],
           );
@@ -182,6 +186,7 @@ export async function buildConnectorTools(
               { pool },
             ),
             reuseOnRetry: true,
+            timeoutMs: row.timeoutMs,
           };
           used = authHeader ? authParts(authHeader) : [];
           if (pool === ownPool) ownPools.set(bot, pool);

@@ -16,8 +16,9 @@ export function toolCacheKey(prefix: string, conversationId: string, firstMessag
 
 /**
  * Cache de resultados de ferramentas no Valkey (um hash por turno, com TTL curto), para a nova
- * tentativa do job não repetir um POST ou uma chamada MCP que já deu certo. Guarda só a saída
- * que a ferramenta devolveu ao modelo (já sem segredos); o campo é o hash da chave do `runTurn`.
+ * tentativa do job não repetir um POST ou uma chamada MCP que já deu certo ou que pode ter dado
+ * certo (marcador `in_flight` via `HSETNX`, mesmo TTL). Guarda só a saída que a ferramenta
+ * devolveu ao modelo (já sem segredos); o campo é o hash da chave do `runTurn`.
  */
 export function valkeyToolCache(
   valkey: Redis,
@@ -34,6 +35,17 @@ export function valkeyToolCache(
       const json = JSON.stringify(value);
       if (json === undefined) return;
       await valkey.multi().hset(key, field(k), json).expire(key, ttlSeconds).exec();
+    },
+    async setIfAbsent(k, value) {
+      const json = JSON.stringify(value);
+      if (json === undefined) return false;
+      const res = await valkey.multi().hsetnx(key, field(k), json).expire(key, ttlSeconds).exec();
+      const [err, created] = res?.[0] ?? [new Error("transação descartada"), 0];
+      if (err) throw err;
+      return created === 1;
+    },
+    async delete(k) {
+      await valkey.hdel(key, field(k));
     },
   };
 }

@@ -16,7 +16,10 @@ import {
   memoryToolCache,
   runTurn,
   sanitizeSteps,
+  type ToolResultCache,
   type TurnInput,
+  toolCacheKey,
+  UNCERTAIN_CALL_RESULT,
 } from "../src/index.ts";
 
 type CallOptions = Parameters<MockLanguageModelV4["doGenerate"]>[0];
@@ -297,14 +300,10 @@ describe("runTurn: resultado reutilizado entre tentativas", () => {
 
   it("cache fora do ar não impede a chamada", async () => {
     const t = counting(true);
-    const broken = {
-      get: async () => {
-        throw new Error("valkey caiu");
-      },
-      set: async () => {
-        throw new Error("valkey caiu");
-      },
+    const down = async (): Promise<never> => {
+      throw new Error("valkey caiu");
     };
+    const broken: ToolResultCache = { get: down, set: down, setIfAbsent: down, delete: down };
     const { provider } = timeoutAfterTool("loja__criar", { nome: "pizza" });
     const r = await runTurn({
       ...input(provider, { loja__criar: t.tool }),
@@ -313,5 +312,167 @@ describe("runTurn: resultado reutilizado entre tentativas", () => {
     });
     expect(r.status).toBe("ok");
     expect(t.runs()).toBe(2);
+  });
+});
+
+/** Provedor-agente que só chama `toolName(args)` e responde "ok". */
+function callsOnce(toolName: string, args: unknown): AgentProvider {
+  return {
+    type: "agent",
+    listModels: async () => [],
+    testConnection: async () => ({ ok: true }),
+    runAttempt: async (req) => {
+      await req.tools.find((x) => x.name === toolName)?.execute(args);
+      return { text: "ok", hitStepLimit: false, usage: { inputTokens: 1, outputTokens: 1 } };
+    },
+  };
+}
+
+const UNCERTAIN_ERROR = "chamada_incerta: a chamada anterior pode ter sido concluída";
+
+describe("runTurn: marcador in_flight (chamada incerta)", () => {
+  const key = toolCacheKey("loja__criar", { nome: "pizza" });
+
+  it("marcador presente: não chama execute, devolve chamada_incerta e erro no passo", async () => {
+    const cache = memoryToolCache();
+    await cache.set(key, { inFlight: true });
+    const t = counting(true);
+    const r = await runTurn({
+      ...input(callsOnce("loja__criar", { nome: "pizza" }), { loja__criar: t.tool }),
+      toolCache: cache,
+      ...fast,
+    });
+    expect(t.runs()).toBe(0);
+    expect(r.steps).toHaveLength(1);
+    expect(r.steps[0]).toMatchObject({ output: UNCERTAIN_CALL_RESULT, error: UNCERTAIN_ERROR });
+    expect(r.steps[0]?.reused).toBeUndefined();
+  });
+
+  it("tempo esgotado do conector (incerto): a 2ª tentativa do turno não repete", async () => {
+    const { provider } = timeoutAfterTool("loja__criar", { nome: "pizza" });
+    const t = counting(true, { erro: "tempo_esgotado", mensagem: "a API não respondeu em 5 s" });
+    const cache = memoryToolCache();
+    const r = await runTurn({
+      ...input(provider, { loja__criar: t.tool }),
+      toolCache: cache,
+      ...fast,
+    });
+    expect(t.runs()).toBe(1);
+    expect(r.steps[0]).toMatchObject({ error: UNCERTAIN_ERROR });
+    expect(await cache.get(key)).toEqual({ inFlight: true });
+  });
+
+  it("exceção/teto externo (incerto): o marcador fica e o próximo turno não repete", async () => {
+    const cache = memoryToolCache();
+    let runs = 0;
+    const hangs: BotTool = {
+      description: "Cria um pedido",
+      inputSchema: z.object({ nome: z.string() }),
+      reuseOnRetry: true,
+      execute: () => {
+        runs++;
+        return new Promise(() => {});
+      },
+    };
+    const once = () =>
+      runTurn({
+        ...input(callsOnce("loja__criar", { nome: "pizza" }), { loja__criar: hangs }),
+        toolCache: cache,
+        ...fast,
+        toolTimeoutMs: 50,
+      });
+    const first = await once();
+    expect(first.steps[0]?.error).toContain("TurnTimeoutError");
+    const second = await once();
+    expect(runs).toBe(1);
+    expect(second.steps[0]).toMatchObject({ error: UNCERTAIN_ERROR });
+  });
+
+  it.each([
+    ["falha_http com status", { erro: "falha_http", mensagem: "status 422", status: 422 }],
+    ["argumentos_invalidos", { erro: "argumentos_invalidos", mensagem: "falta nome" }],
+    ["falha_ferramenta (MCP isError)", { erro: "falha_ferramenta", mensagem: "erro" }],
+  ])("falha determinística (%s) apaga o marcador e a nova chamada executa", async (_, result) => {
+    const cache = memoryToolCache();
+    const t = counting(true, result);
+    const once = () =>
+      runTurn({
+        ...input(callsOnce("loja__criar", { nome: "pizza" }), { loja__criar: t.tool }),
+        toolCache: cache,
+        ...fast,
+      });
+    await once();
+    expect(await cache.get(key)).toBeUndefined();
+    const again = await once();
+    expect(t.runs()).toBe(2);
+    expect(again.steps[0]?.error).not.toBe(UNCERTAIN_ERROR);
+  });
+
+  it("falha_http sem status (rede) é incerta: o marcador fica", async () => {
+    const cache = memoryToolCache();
+    const t = counting(true, { erro: "falha_http", mensagem: "não foi possível falar com a API" });
+    await runTurn({
+      ...input(callsOnce("loja__criar", { nome: "pizza" }), { loja__criar: t.tool }),
+      toolCache: cache,
+      ...fast,
+    });
+    expect(await cache.get(key)).toEqual({ inFlight: true });
+  });
+
+  it("sucesso grava { ok, output } sem segredo (o POST real devolve a saída já redigida)", async () => {
+    const cache = memoryToolCache();
+    const tool = buildHttpTool(
+      {
+        name: "criar",
+        description: "Cria um pedido",
+        inputSchema: { type: "object", properties: { nome: { type: "string" } } },
+        method: "POST",
+        urlTemplate: `http://api.exemplo.test:${port}/pedidos`,
+        headers: [{ name: "Authorization", value: null, secretRef: "token" }],
+        bodyTemplate: { nome: "{{nome}}" },
+        timeoutMs: 5_000,
+        allowedHosts: ["api.exemplo.test"],
+      },
+      { token: "segredo-marcador-9182" },
+      { fetch: testFetch() },
+    );
+    const r = await runTurn({
+      ...input(callsOnce("loja__criar", { nome: "pizza" }), {
+        loja__criar: { ...tool, reuseOnRetry: true },
+      }),
+      toolCache: cache,
+      ...slowTool,
+    });
+    expect(r.steps[0]?.error).toBeNull();
+    const stored = await cache.get(key);
+    expect(stored).toMatchObject({ ok: true, output: { status: 201 } });
+    expect(JSON.stringify(stored)).not.toContain("segredo-marcador-9182");
+  });
+});
+
+describe("runTurn: tempo limite próprio da ferramenta", () => {
+  /** Ferramenta que termina em `ms`. */
+  const delayed = (ms: number, timeoutMs?: number): BotTool => ({
+    description: "Consulta lenta",
+    inputSchema: z.object({}),
+    execute: () => new Promise((r) => setTimeout(() => r({ pronto: true }), ms)),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  });
+  const run = (bot: BotTool) =>
+    runTurn({
+      ...input(callsOnce("api__ver", {}), { api__ver: bot }),
+      ...slowTool,
+      // Escala reduzida de "20 s padrão vs. 25 s do conector".
+      toolTimeoutMs: 100,
+    });
+
+  it("timeoutMs maior que o toolTimeoutMs: não é cortada no teto padrão", async () => {
+    const r = await run(delayed(300, 400));
+    expect(r.steps[0]).toMatchObject({ error: null, output: { pronto: true } });
+  });
+
+  it("sem timeoutMs: o teto padrão continua valendo", async () => {
+    const r = await run(delayed(300));
+    expect(r.steps[0]?.error).toContain("TurnTimeoutError");
   });
 });

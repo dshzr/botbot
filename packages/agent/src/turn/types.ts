@@ -20,6 +20,11 @@ export type BotTool = {
    * turno e uma nova tentativa com os mesmos argumentos reusa em vez de chamar de novo.
    */
   reuseOnRetry?: boolean;
+  /**
+   * Tempo limite próprio (conectores), que a ferramenta já aplica abortando a chamada. O turno
+   * usa `timeoutMs + 2 s` como teto externo em vez do `toolTimeoutMs` padrão.
+   */
+  timeoutMs?: number;
 };
 
 export type TurnInput = {

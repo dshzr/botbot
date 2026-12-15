@@ -36,6 +36,8 @@ export const EMPTY_REPLY_REASON = "resposta_vazia";
 export const ABORTED_ERROR = "aborted";
 export const DEFAULT_ATTEMPT_TIMEOUT_MS = 60_000;
 export const DEFAULT_TOOL_TIMEOUT_MS = 20_000;
+/** Folga do teto externo sobre o `timeoutMs` da ferramenta (que aborta a chamada de verdade). */
+export const TOOL_TIMEOUT_GRACE_MS = 2_000;
 const MAX_ERROR_CHARS = 200;
 const TOOL_ERROR_RESULT = { erro: "a ferramenta falhou; continue sem esse resultado" };
 
@@ -44,7 +46,10 @@ export type RunTurnOptions = {
   sleep?: (ms: number) => Promise<void>;
   /** Tempo máximo de cada tentativa (todas as etapas do laço). Padrão 60 s. */
   attemptTimeoutMs?: number;
-  /** Tempo máximo de cada chamada de ferramenta extra. Padrão 20 s. */
+  /**
+   * Tempo máximo de cada chamada de ferramenta extra sem `timeoutMs` próprio. Padrão 20 s. Com
+   * `timeoutMs`, o teto é `timeoutMs + TOOL_TIMEOUT_GRACE_MS` (a ferramenta aborta antes).
+   */
   toolTimeoutMs?: number;
   /**
    * Cancela o turno (ex.: o cliente fechou a conexão). Aborta a tentativa em curso e a espera
@@ -60,10 +65,18 @@ export type RunTurnOptions = {
   toolCache?: ToolResultCache;
 };
 
-/** Cache por turno: chave = nome da ferramenta + argumentos em JSON canônico. */
+/**
+ * Cache por turno: chave = nome da ferramenta + argumentos em JSON canônico. Valores gravados
+ * pelo `runTurn`: `{ inFlight: true }` (chamada começou e não terminou com certeza) e
+ * `{ ok: true, output }` (sucesso, reutilizável). Nunca guarda segredo: só a saída que a
+ * ferramenta já devolveu ao modelo.
+ */
 export type ToolResultCache = {
   get(key: string): Promise<unknown | undefined>;
   set(key: string, value: unknown): Promise<void>;
+  /** Grava só se a chave ainda não existe, de forma atômica. `true` = gravou. */
+  setIfAbsent(key: string, value: unknown): Promise<boolean>;
+  delete(key: string): Promise<void>;
 };
 
 export function memoryToolCache(): ToolResultCache {
@@ -73,7 +86,58 @@ export function memoryToolCache(): ToolResultCache {
     set: async (key, value) => {
       map.set(key, structuredClone(value));
     },
+    setIfAbsent: async (key, value) => {
+      if (map.has(key)) return false;
+      map.set(key, structuredClone(value));
+      return true;
+    },
+    delete: async (key) => {
+      map.delete(key);
+    },
   };
+}
+
+/** Marcador de chamada em andamento (ou que terminou sem certeza: tempo esgotado, rede). */
+const IN_FLIGHT_MARK = { inFlight: true } as const;
+/**
+ * Resultado de uma nova chamada com os mesmos argumentos enquanto o marcador existe: não repete
+ * (a anterior pode ter criado o pedido, cobrado...). Vira erro do passo (passa por
+ * `onToolFailure`).
+ */
+export const UNCERTAIN_CALL_RESULT = {
+  erro: "chamada_incerta",
+  mensagem: "a chamada anterior pode ter sido concluída",
+} as const;
+
+type CacheEntry = { kind: "ok"; output: unknown } | { kind: "in_flight" } | null;
+
+function readEntry(value: unknown): CacheEntry {
+  if (!value || typeof value !== "object") return null;
+  const v = value as { ok?: unknown; output?: unknown; inFlight?: unknown };
+  if (v.ok === true && "output" in v) return { kind: "ok", output: v.output };
+  if (v.inFlight === true) return { kind: "in_flight" };
+  return null;
+}
+
+/** Erros dos conectores em que a chamada certamente não teve efeito ou teve resposta de erro. */
+const DETERMINISTIC_CODES = new Set([
+  "argumentos_invalidos",
+  "dominio_nao_permitido",
+  "endereco_nao_permitido",
+  "falha_ferramenta",
+]);
+
+/**
+ * Falha determinística: validação antes de enviar, destino bloqueado, ou a API respondeu com
+ * erro (`falha_http` com `status`, MCP com `isError`). Pode tentar de novo. Tempo esgotado,
+ * erro de rede, resposta grande demais e exceções são incertos: o efeito pode ter acontecido.
+ */
+function isDeterministicFailure(output: unknown): boolean {
+  if (!output || typeof output !== "object") return false;
+  const { erro, status } = output as { erro?: unknown; status?: unknown };
+  if (typeof erro !== "string") return false;
+  if (DETERMINISTIC_CODES.has(erro)) return true;
+  return erro === "falha_http" && typeof status === "number";
 }
 
 /** JSON com as chaves dos objetos em ordem (mesmo argumento → mesmo texto). */
@@ -220,21 +284,41 @@ async function runBotTool(
 ): Promise<unknown> {
   const started = performance.now();
   const key = bot.reuseOnRetry && cache ? toolCacheKey(name, input) : null;
+  const reuse = (output: unknown) => {
+    steps.push({
+      type: "tool_call",
+      name,
+      input,
+      output,
+      error: null,
+      ms: elapsed(started),
+      reused: true,
+    });
+    return output;
+  };
+  const uncertain = () => {
+    const output = structuredClone(UNCERTAIN_CALL_RESULT);
+    steps.push({
+      type: "tool_call",
+      name,
+      input,
+      output,
+      error: toolFailure(output),
+      ms: elapsed(started),
+    });
+    return output;
+  };
+  // Marcador gravado por esta chamada (`false`: cache fora do ar, chama sem proteção).
+  let marked = false;
   if (key && cache) {
-    // Cache fora do ar não impede a chamada (só perde a reutilização).
-    const hit = await cache.get(key).catch(() => undefined);
-    if (hit !== undefined) {
-      steps.push({
-        type: "tool_call",
-        name,
-        input,
-        output: hit,
-        error: null,
-        ms: elapsed(started),
-        reused: true,
-      });
-      return hit;
+    // Cache fora do ar não impede a chamada (só perde a proteção contra repetição).
+    const claimed = await cache.setIfAbsent(key, IN_FLIGHT_MARK).catch(() => null);
+    if (claimed === false) {
+      const entry = readEntry(await cache.get(key).catch(() => undefined));
+      if (entry?.kind === "ok") return reuse(entry.output);
+      return uncertain();
     }
+    marked = claimed === true;
   }
   try {
     const run = bot.execute(input);
@@ -242,11 +326,15 @@ async function runBotTool(
       ? run
       : withTimeout(run, timeoutMs, `ferramenta ${name}`));
     const error = toolFailure(output);
-    // Só sucesso é guardado: falha pode ser tentada de novo.
-    if (key && cache && error === null) await cache.set(key, output).catch(() => {});
+    if (key && cache && marked) {
+      if (error === null) await cache.set(key, { ok: true, output }).catch(() => {});
+      else if (isDeterministicFailure(output)) await cache.delete(key).catch(() => {});
+      // incerta: o marcador fica até o TTL
+    }
     steps.push({ type: "tool_call", name, input, output, error, ms: elapsed(started) });
     return output;
   } catch (err) {
+    // Exceção ou teto de tempo: incerta, o marcador fica.
     const error = sanitizeError(err);
     steps.push({ type: "tool_call", name, input, output: null, error, ms: elapsed(started) });
     return TOOL_ERROR_RESULT;
@@ -317,7 +405,7 @@ async function attemptOnce(
     ...Object.entries(input.tools).map(([n, b]): [string, BotTool, number | null] => [
       n,
       b,
-      ctx.toolTimeoutMs,
+      b.timeoutMs === undefined ? ctx.toolTimeoutMs : b.timeoutMs + TOOL_TIMEOUT_GRACE_MS,
     ]),
     ...Object.entries(builtinTools(input.config, flags)).map(
       ([n, b]): [string, BotTool, number | null] => [n, b, null],

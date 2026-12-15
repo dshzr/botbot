@@ -122,9 +122,11 @@ export {
   STEP_LIMIT_REASON,
   sanitizeError,
   scrubSecrets,
+  TOOL_TIMEOUT_GRACE_MS,
   type ToolResultCache,
   TurnTimeoutError,
   toolCacheKey,
+  UNCERTAIN_CALL_RESULT,
 } from "./turn/run-turn.ts";
 export { MAX_STEP_CHARS, MAX_STORED_STEPS, sanitizeSteps } from "./turn/steps.ts";
 export type {

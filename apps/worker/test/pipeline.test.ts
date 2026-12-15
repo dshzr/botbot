@@ -146,6 +146,15 @@ beforeAll(async () => {
       url: req.url ?? "",
       auth: req.headers.authorization,
     });
+    // `/lenta` responde depois do tempo limite da ferramenta (1 s): a chamada fica incerta.
+    if (req.url?.startsWith("/lenta")) {
+      setTimeout(() => {
+        if (res.destroyed) return;
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end("{}");
+      }, 1_500);
+      return;
+    }
     const failing = req.url?.startsWith("/falha");
     res.writeHead(failing ? 503 : 201, { "content-type": "application/json" });
     res.end(JSON.stringify(failing ? { erro: "fora" } : { criado: true, n: toolHits.length }));
@@ -785,7 +794,10 @@ describe("pipeline de mensagens", () => {
   });
 });
 
-/** Conector HTTP "Loja" com `criar` (POST com segredo) e `quebrada` (503). */
+/**
+ * Conector HTTP "Loja" com `criar` (POST com segredo), `quebrada` (503) e `lenta` (POST com
+ * segredo que estoura o tempo limite de 1 s).
+ */
 async function lojaConnector(s: ReturnType<typeof scoped>) {
   const c = await s.connectors.insert({
     kind: "http",
@@ -811,11 +823,23 @@ async function lojaConnector(s: ReturnType<typeof scoped>) {
       method: "GET",
       urlTemplate: `http://api.exemplo.test:${toolPort}/falha/{{pedido}}`,
     },
+    {
+      name: "lenta",
+      inputSchema: schema,
+      method: "POST",
+      urlTemplate: `http://api.exemplo.test:${toolPort}/lenta`,
+      headers: [{ name: "Authorization", value: null, secretRef: "token" }],
+      bodyTemplate: { pedido: "{{pedido}}" },
+      timeoutMs: 1_000,
+    },
   ]);
   return (tools ?? []).map((x) => x.id);
 }
 
-describe("ferramentas de conector no turno do worker", () => {
+/** Turno completo (janela + modelo + API de teste): folga para a máquina carregada. */
+const TURN_TEST_TIMEOUT_MS = 15_000;
+
+describe("ferramentas de conector no turno do worker", { timeout: TURN_TEST_TIMEOUT_MS }, () => {
   it("POST do conector: chama a API com o segredo; passo gravado sem ele", async () => {
     const { send, runs } = await setup({ connectors: true });
     const r = await send('#ferramenta:loja__criar {"pedido":"7"}');
@@ -864,7 +888,11 @@ describe("ferramentas de conector no turno do worker", () => {
     const conv = await s.conversations.get(r.conversationId);
     expect(conv?.handoffReason).toBe("falha_de_ferramenta");
     expect(toolHits).toEqual([{ method: "GET", url: "/falha/9", auth: undefined }]);
-    const [run] = await runs(r.conversationId);
+    // A passagem é gravada antes do registro da execução: espere a linha.
+    const [run] = await waitFor(async () => {
+      const rows = await runs(r.conversationId);
+      return rows.length > 0 ? rows : null;
+    }, "execução");
     expect(run?.steps?.[0]?.error).toContain("falha_http");
     // Resposta e aviso de passagem entregues (nada sobra para o próximo teste).
     await waitFor(() => deliveries.length === 2, "resposta e passagem");
@@ -895,5 +923,55 @@ describe("ferramentas de conector no turno do worker", () => {
     const last = all.find((x) => x.status === "ok" && (x.steps?.length ?? 0) > 0);
     expect(last?.steps?.[0]).toMatchObject({ name: "loja__criar", reused: true, error: null });
     expect(await outbound(r.conversationId)).toHaveLength(1);
+  });
+
+  it("POST incerto (tempo esgotado): a nova tentativa não repete, devolve chamada_incerta e passa para humano", async () => {
+    const { send, s, runs } = await setup({
+      connectors: true,
+      config: (c) => {
+        c.safety.handoff.onToolFailure = true;
+      },
+    });
+    let failOnce = true;
+    beforeCommit = async () => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("worker caiu antes de gravar");
+      }
+    };
+    const lenta = () => toolHits.filter((h) => h.url === "/lenta");
+    const r = await send('#ferramenta:loja__lenta {"pedido":"3"}');
+    await waitFor(() => calls.length === 1 && !failOnce, "primeira tentativa");
+    expect(lenta()).toHaveLength(1);
+    // Marcador no Valkey, sem segredo.
+    const cacheKey = await waitFor(async () => {
+      const keys = await valkey.keys(`${lockPrefix}:toolcache:${r.conversationId}:*`);
+      return keys[0] ?? null;
+    }, "marcador");
+    const marker = await valkey.hgetall(cacheKey);
+    expect(Object.values(marker)).toEqual([JSON.stringify({ inFlight: true })]);
+    expect(await valkey.ttl(cacheKey)).toBeGreaterThan(0);
+    await send("e aí?");
+    await waitFor(
+      async () => (await s.conversations.get(r.conversationId))?.state === "humano",
+      "passagem",
+    );
+    expect((await s.conversations.get(r.conversationId))?.handoffReason).toBe(
+      "falha_de_ferramenta",
+    );
+    expect(lenta()).toHaveLength(1);
+    const run = await waitFor(async () => {
+      const rows = await runs(r.conversationId);
+      return rows.find((x) => (x.steps?.length ?? 0) > 0) ?? null;
+    }, "execução");
+    expect(run.steps?.[0]).toMatchObject({
+      name: "loja__lenta",
+      error: "chamada_incerta: a chamada anterior pode ter sido concluída",
+    });
+    expect(run.steps?.[0]?.output).toContain("chamada_incerta");
+    expect(JSON.stringify(run)).not.toContain(TOOL_SECRET);
+    expect(JSON.stringify(await valkey.hgetall(cacheKey))).not.toContain(TOOL_SECRET);
+    const mine = () => deliveries.filter((d) => d.conversationId === r.conversationId);
+    await waitFor(() => mine().length === 2, "resposta e passagem");
   });
 });
