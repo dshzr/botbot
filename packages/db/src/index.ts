@@ -1,22 +1,40 @@
 // Operadores do drizzle reexportados: quem consome usa a mesma instância do pacote (o pnpm
 // pode instalar cópias do drizzle-orm com peers diferentes, que não se misturam nos tipos).
-export { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+export { and, asc, count, desc, eq, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 export { createDb, type Db, type DbExecutor } from "./client.ts";
 export { newId } from "./ids.ts";
 export { migrationsFolder, runMigrations } from "./migrate.ts";
+export { getByPublicKey, getBySlug, type PublicInbox } from "./public.ts";
 export * from "./schema/index.ts";
 export {
   type AttendantPatch,
+  CONVERSATION_FILTERS,
+  type ContactData,
+  type ContactPatch,
+  type ConversationFilter,
+  type ConversationFilters,
+  type ConversationPatch,
   DEFAULT_MIN_SIMILARITY,
+  DuplicateShortcutError,
   type FaqEntryPatch,
   type FaqPatch,
   type HybridSearchInput,
+  type InboxFilters,
+  type InboxPatch,
   type KnowledgeSourcePatch,
+  type ListMessagesOptions,
+  type NewConversation,
   type NewFaq,
   type NewFaqEntry,
+  type NewInboundMessage,
+  type NewInbox,
   type NewKnowledgeChunk,
   type NewKnowledgeSource,
+  type NewMedia,
+  type NewOutboundMessage,
+  type NewQuickReply,
   ParentGoneError,
+  type QuickReplyPatch,
   type Scoped,
   type SearchHit,
   scoped,

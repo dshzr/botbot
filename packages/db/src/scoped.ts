@@ -1,8 +1,19 @@
-import { and, desc, eq, ilike, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
 import type { DbExecutor } from "./client.ts";
 import { aiModelsCache, aiProviders } from "./schema/ai.ts";
 import { attendants, attendantVersions } from "./schema/attendants.ts";
+import {
+  type ConversationState,
+  contacts,
+  conversations,
+  type MessageFrom,
+  messages,
+  type SendStatus,
+} from "./schema/conversations.ts";
+import { type InboxChannel, type InboxMode, type InboxStatus, inboxes } from "./schema/inboxes.ts";
 import { faqEntries, faqs, knowledgeChunks, knowledgeSources } from "./schema/knowledge.ts";
+import { mediaObjects } from "./schema/media.ts";
+import { quickReplies } from "./schema/quick-replies.ts";
 import { agentRuns } from "./schema/runs.ts";
 import { workspaces } from "./schema/workspaces.ts";
 
@@ -35,6 +46,91 @@ export type NewKnowledgeChunk = Omit<
   typeof knowledgeChunks.$inferInsert,
   Managed | "faqId" | "sourceId" | "entryId" | "ord" | "tsv"
 >;
+
+/** `publicKey` é gerada pelo banco; o canal não muda depois de criada. */
+export type NewInbox = Omit<typeof inboxes.$inferInsert, Managed | "publicKey">;
+export type InboxPatch = Partial<Omit<NewInbox, "channel">>;
+export type InboxFilters = {
+  /** Nome, sem diferenciar maiúscula. */
+  q?: string;
+  channel?: InboxChannel;
+  mode?: InboxMode;
+  /** `atendente`: aponta para um atendente; `humano`: sem atendente. */
+  destination?: "atendente" | "humano";
+  /** Aba "Em uso" (`ativa`, padrão) ou "Encerradas". */
+  status?: InboxStatus;
+};
+
+export type ContactData = { name?: string | null; phone?: string | null };
+export type ContactPatch = Partial<Pick<typeof contacts.$inferInsert, "name" | "phone" | "notes">>;
+
+export type NewConversation = Pick<
+  typeof conversations.$inferInsert,
+  "inboxId" | "contactId" | "attendantId" | "state" | "lastMessageFrom" | "lastActivityAt"
+>;
+export type ConversationPatch = Partial<
+  Pick<
+    typeof conversations.$inferInsert,
+    "attendantId" | "unknownStreak" | "outOfHoursSentAt" | "handoffReason"
+  >
+>;
+export const CONVERSATION_FILTERS = ["para_responder", "com_bot", "todas", "encerradas"] as const;
+export type ConversationFilter = (typeof CONVERSATION_FILTERS)[number];
+export type ConversationFilters = {
+  /** Padrão `todas` (não encerradas). */
+  filter?: ConversationFilter;
+  /** Nome ou telefone do contato, ou texto de alguma mensagem. */
+  q?: string;
+  inboxId?: string;
+  /** Padrão 50, no máximo 200. */
+  limit?: number;
+};
+
+type MessageInsert = typeof messages.$inferInsert;
+/** Mensagem recebida do canal: `direction = in`; `author` padrão `contact`. */
+export type NewInboundMessage = Omit<
+  MessageInsert,
+  Managed | "direction" | "author" | "sendStatus" | "sendError" | "agentRunId"
+> & { author?: "contact" | "human" | "system" };
+/** Mensagem a enviar (bot, humano ou sistema): `direction = out`; `sendStatus` padrão `pendente`. */
+export type NewOutboundMessage = Omit<MessageInsert, Managed | "direction" | "author"> & {
+  author: "bot" | "human" | "system";
+};
+export type ListMessagesOptions = {
+  /** Id de mensagem: devolve só as anteriores a ela (paginação para trás). */
+  before?: string;
+  /** No máximo 200. */
+  limit: number;
+};
+
+export type NewQuickReply = Omit<typeof quickReplies.$inferInsert, Managed>;
+export type QuickReplyPatch = Partial<NewQuickReply>;
+export type NewMedia = Omit<typeof mediaObjects.$inferInsert, Managed>;
+
+/** Atalho de resposta rápida já usado neste workspace. */
+export class DuplicateShortcutError extends Error {
+  override name = "DuplicateShortcutError";
+  readonly shortcut: string;
+  constructor(shortcut: string) {
+    super(`o atalho "${shortcut}" já existe neste workspace`);
+    this.shortcut = shortcut;
+  }
+}
+
+/** Violação de índice único (o driver pode vir embrulhado num `DrizzleQueryError`). */
+function isUniqueViolation(err: unknown): boolean {
+  const code = (e: unknown) => (e as { code?: unknown } | null)?.code;
+  return code(err) === "23505" || code((err as { cause?: unknown } | null)?.cause) === "23505";
+}
+
+/** `%termo%` para `ilike`, com `%`, `_` e `\\` escapados. */
+function likePattern(q: string | undefined): string | null {
+  const term = q?.trim();
+  return term ? `%${term.replace(/[\\%_]/g, "\\$&")}%` : null;
+}
+
+const clampLimit = (n: number | undefined, fallback: number) =>
+  Math.min(Math.max(Math.trunc(n ?? fallback), 1), 200);
 
 /** Trecho devolvido pela busca híbrida; `score` é a soma do ranking recíproco (k = 60). */
 export type SearchHit = {
@@ -136,6 +232,76 @@ export function scoped(db: DbExecutor, workspaceId: string) {
       .from(faqs)
       .where(and(inArray(faqs.id, ids), eq(faqs.workspaceId, workspaceId)));
     return rows.map((r) => r.id);
+  };
+
+  const ownsInbox = async (id: string) => {
+    const [row] = await db
+      .select({ id: inboxes.id })
+      .from(inboxes)
+      .where(and(eq(inboxes.id, id), eq(inboxes.workspaceId, workspaceId)));
+    return row !== undefined;
+  };
+
+  const assertAttendant = async (id: string | null | undefined) => {
+    if (id != null && !(await ownsAttendant(id))) {
+      throw new Error("atendente não encontrado neste workspace");
+    }
+  };
+
+  /** A conversa é deste workspace e desta caixa. */
+  const assertConversationIn = async (conversationId: string, inboxId: string) => {
+    const [row] = await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.id, conversationId),
+          eq(conversations.workspaceId, workspaceId),
+          eq(conversations.inboxId, inboxId),
+        ),
+      );
+    if (!row) throw new Error("conversa não encontrada nesta caixa");
+  };
+
+  const assertMedia = async (id: string | null | undefined) => {
+    if (id == null) return;
+    const [row] = await db
+      .select({ id: mediaObjects.id })
+      .from(mediaObjects)
+      .where(and(eq(mediaObjects.id, id), eq(mediaObjects.workspaceId, workspaceId)));
+    if (!row) throw new Error("mídia não encontrada neste workspace");
+  };
+
+  const assertRun = async (id: string | null | undefined) => {
+    if (id == null) return;
+    const [row] = await db
+      .select({ id: agentRuns.id })
+      .from(agentRuns)
+      .where(and(eq(agentRuns.id, id), eq(agentRuns.workspaceId, workspaceId)));
+    if (!row) throw new Error("execução não encontrada neste workspace");
+  };
+
+  const assertConversation = async (id: string | null | undefined) => {
+    if (id == null) return;
+    const [row] = await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(eq(conversations.id, id), eq(conversations.workspaceId, workspaceId)));
+    if (!row) throw new Error("conversa não encontrada neste workspace");
+  };
+
+  const insertQuickReply = async (input: NewQuickReply) => {
+    try {
+      const [row] = await db
+        .insert(quickReplies)
+        .values({ ...sanitize(input), workspaceId })
+        .returning();
+      if (!row) throw new Error("falha ao inserir resposta rápida");
+      return row;
+    } catch (err) {
+      if (isUniqueViolation(err)) throw new DuplicateShortcutError(input.shortcut);
+      throw err;
+    }
   };
 
   return {
@@ -749,6 +915,405 @@ export function scoped(db: DbExecutor, workspaceId: string) {
       },
     },
 
+    inboxes: {
+      /** Caixas do workspace (padrão: só `ativa`), mais recentes primeiro. */
+      list: (filters: InboxFilters = {}) => {
+        const pattern = likePattern(filters.q);
+        return db
+          .select()
+          .from(inboxes)
+          .where(
+            and(
+              eq(inboxes.workspaceId, workspaceId),
+              eq(inboxes.status, filters.status ?? "ativa"),
+              filters.channel ? eq(inboxes.channel, filters.channel) : undefined,
+              filters.mode ? eq(inboxes.mode, filters.mode) : undefined,
+              filters.destination === "atendente"
+                ? sql`${inboxes.attendantId} is not null`
+                : filters.destination === "humano"
+                  ? isNull(inboxes.attendantId)
+                  : undefined,
+              pattern ? ilike(inboxes.name, pattern) : undefined,
+            ),
+          )
+          .orderBy(desc(inboxes.createdAt), desc(inboxes.id));
+      },
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(inboxes)
+          .where(and(eq(inboxes.id, id), eq(inboxes.workspaceId, workspaceId)));
+        return row ?? null;
+      },
+      insert: async (input: NewInbox) => {
+        await assertAttendant(input.attendantId);
+        const { publicKey: _k, ...rest } = sanitize(input) as NewInbox & { publicKey?: unknown };
+        const [row] = await db
+          .insert(inboxes)
+          .values({ ...rest, workspaceId })
+          .returning();
+        if (!row) throw new Error("falha ao inserir caixa de entrada");
+        return row;
+      },
+      update: async (id: string, patch: InboxPatch) => {
+        await assertAttendant(patch.attendantId);
+        const {
+          publicKey: _k,
+          channel: _c,
+          ...rest
+        } = sanitize(patch) as InboxPatch & {
+          publicKey?: unknown;
+          channel?: unknown;
+        };
+        const [row] = await db
+          .update(inboxes)
+          .set({ ...rest, updatedAt: new Date() })
+          .where(and(eq(inboxes.id, id), eq(inboxes.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+    },
+
+    contacts: {
+      /**
+       * Contato da caixa pelo id externo do canal: cria na primeira vez; depois atualiza
+       * `last_seen_at` e só os dados que vieram (nome ou telefone ausente mantém o anterior).
+       */
+      upsertByExternalId: async (inboxId: string, externalId: string, data: ContactData = {}) => {
+        if (!(await ownsInbox(inboxId))) throw new Error("caixa não encontrada neste workspace");
+        const now = new Date();
+        const [row] = await db
+          .insert(contacts)
+          .values({
+            workspaceId,
+            inboxId,
+            externalId,
+            name: data.name ?? null,
+            phone: data.phone ?? null,
+            firstSeenAt: now,
+            lastSeenAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [contacts.inboxId, contacts.externalId],
+            set: {
+              name: sql`coalesce(excluded.name, ${contacts.name})`,
+              phone: sql`coalesce(excluded.phone, ${contacts.phone})`,
+              lastSeenAt: now,
+              updatedAt: now,
+            },
+          })
+          .returning();
+        if (!row) throw new Error("falha ao gravar contato");
+        return row;
+      },
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(contacts)
+          .where(and(eq(contacts.id, id), eq(contacts.workspaceId, workspaceId)));
+        return row ?? null;
+      },
+      update: async (id: string, patch: ContactPatch) => {
+        const set: ContactPatch = {};
+        if (patch.name !== undefined) set.name = patch.name;
+        if (patch.phone !== undefined) set.phone = patch.phone;
+        if (patch.notes !== undefined) set.notes = patch.notes;
+        const [row] = await db
+          .update(contacts)
+          .set({ ...set, updatedAt: new Date() })
+          .where(and(eq(contacts.id, id), eq(contacts.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+    },
+
+    conversations: {
+      /**
+       * Lista para a tela de Conversas, com o contato junto, por última atividade. Filtros:
+       * `para_responder` (com humano e a última mensagem é do contato), `com_bot`, `todas` (não
+       * encerradas) e `encerradas`; `q` busca no nome, no telefone e no texto das mensagens.
+       */
+      list: async (filters: ConversationFilters = {}) => {
+        const filter = filters.filter ?? "todas";
+        const byFilter: Record<ConversationFilter, SQL | undefined> = {
+          para_responder: and(
+            eq(conversations.state, "humano"),
+            eq(conversations.lastMessageFrom, "contact"),
+          ),
+          com_bot: eq(conversations.state, "bot"),
+          todas: ne(conversations.state, "encerrada"),
+          encerradas: eq(conversations.state, "encerrada"),
+        };
+        const pattern = likePattern(filters.q);
+        const rows = await db
+          .select({
+            conversation: conversations,
+            contact: {
+              id: contacts.id,
+              externalId: contacts.externalId,
+              name: contacts.name,
+              phone: contacts.phone,
+            },
+          })
+          .from(conversations)
+          .innerJoin(
+            contacts,
+            and(eq(contacts.id, conversations.contactId), eq(contacts.workspaceId, workspaceId)),
+          )
+          .where(
+            and(
+              eq(conversations.workspaceId, workspaceId),
+              byFilter[filter],
+              filters.inboxId ? eq(conversations.inboxId, filters.inboxId) : undefined,
+              pattern
+                ? or(
+                    ilike(contacts.name, pattern),
+                    ilike(contacts.phone, pattern),
+                    sql`exists (
+                      select 1 from ${messages} m
+                      where m.conversation_id = ${conversations.id}
+                        and m.workspace_id = ${workspaceId}
+                        and m.text ilike ${pattern}
+                    )`,
+                  )
+                : undefined,
+            ),
+          )
+          .orderBy(desc(conversations.lastActivityAt), desc(conversations.id))
+          .limit(clampLimit(filters.limit, 50));
+        return rows.map((r) => ({ ...r.conversation, contact: r.contact }));
+      },
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(conversations)
+          .where(and(eq(conversations.id, id), eq(conversations.workspaceId, workspaceId)));
+        return row ?? null;
+      },
+      /** Conversa aberta (`bot` ou `humano`) do contato; encerradas não contam. */
+      openFor: async (contactId: string) => {
+        const [row] = await db
+          .select()
+          .from(conversations)
+          .where(
+            and(
+              eq(conversations.contactId, contactId),
+              eq(conversations.workspaceId, workspaceId),
+              ne(conversations.state, "encerrada"),
+            ),
+          )
+          .orderBy(desc(conversations.createdAt))
+          .limit(1);
+        return row ?? null;
+      },
+      /**
+       * Abre conversa para o contato da caixa. Já existe uma aberta → erro de índice único
+       * (`conversations_open_per_contact_unique`): quem chama usa `openFor` antes.
+       */
+      insert: async (input: NewConversation) => {
+        const [contact] = await db
+          .select({ id: contacts.id })
+          .from(contacts)
+          .where(
+            and(
+              eq(contacts.id, input.contactId),
+              eq(contacts.workspaceId, workspaceId),
+              eq(contacts.inboxId, input.inboxId),
+            ),
+          );
+        if (!contact) throw new Error("contato não encontrado nesta caixa");
+        await assertAttendant(input.attendantId);
+        const [row] = await db
+          .insert(conversations)
+          .values({
+            inboxId: input.inboxId,
+            contactId: input.contactId,
+            attendantId: input.attendantId ?? null,
+            state: input.state,
+            lastMessageFrom: input.lastMessageFrom,
+            lastActivityAt: input.lastActivityAt,
+            workspaceId,
+          })
+          .returning();
+        if (!row) throw new Error("falha ao abrir conversa");
+        return row;
+      },
+      /**
+       * Muda o estado. `encerrada` grava `closed_at`; voltar a `bot`/`humano` limpa. `handoffReason`
+       * só muda quando vem em `opts`.
+       */
+      setState: async (
+        id: string,
+        state: ConversationState,
+        opts: { handoffReason?: string | null } = {},
+      ) => {
+        const now = new Date();
+        const [row] = await db
+          .update(conversations)
+          .set({
+            state,
+            closedAt: state === "encerrada" ? now : null,
+            ...(opts.handoffReason !== undefined ? { handoffReason: opts.handoffReason } : {}),
+            updatedAt: now,
+          })
+          .where(and(eq(conversations.id, id), eq(conversations.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+      /** Nova atividade: quem falou por último e quando. */
+      touch: async (id: string, from: MessageFrom, at: Date = new Date()) => {
+        const [row] = await db
+          .update(conversations)
+          .set({ lastMessageFrom: from, lastActivityAt: at, updatedAt: new Date() })
+          .where(and(eq(conversations.id, id), eq(conversations.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+      /** Campos auxiliares do atendimento (sequência de "não sei", aviso de fora do horário…). */
+      update: async (id: string, patch: ConversationPatch) => {
+        await assertAttendant(patch.attendantId);
+        const set: ConversationPatch = {};
+        if (patch.attendantId !== undefined) set.attendantId = patch.attendantId;
+        if (patch.unknownStreak !== undefined) set.unknownStreak = patch.unknownStreak;
+        if (patch.outOfHoursSentAt !== undefined) set.outOfHoursSentAt = patch.outOfHoursSentAt;
+        if (patch.handoffReason !== undefined) set.handoffReason = patch.handoffReason;
+        const [row] = await db
+          .update(conversations)
+          .set({ ...set, updatedAt: new Date() })
+          .where(and(eq(conversations.id, id), eq(conversations.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+    },
+
+    messages: {
+      /**
+       * Grava a mensagem recebida do canal. Duplicata `(inbox_id, external_id)` → `null`, sem erro
+       * (o canal pode reenviar a mesma mensagem).
+       */
+      insertInbound: async (input: NewInboundMessage) => {
+        await assertConversationIn(input.conversationId, input.inboxId);
+        await assertMedia(input.mediaId);
+        const [row] = await db
+          .insert(messages)
+          .values({
+            ...sanitize(input),
+            author: input.author ?? "contact",
+            direction: "in",
+            sendStatus: null,
+            sendError: null,
+            agentRunId: null,
+            workspaceId,
+          })
+          .onConflictDoNothing({
+            target: [messages.inboxId, messages.externalId],
+            where: sql`${messages.externalId} is not null`,
+          })
+          .returning();
+        return row ?? null;
+      },
+      /** Grava a mensagem a enviar (bot, humano ou sistema), `pendente` até o canal confirmar. */
+      insertOutbound: async (input: NewOutboundMessage) => {
+        await assertConversationIn(input.conversationId, input.inboxId);
+        await assertMedia(input.mediaId);
+        await assertRun(input.agentRunId);
+        const [row] = await db
+          .insert(messages)
+          .values({
+            ...sanitize(input),
+            direction: "out",
+            sendStatus: input.sendStatus === undefined ? "pendente" : input.sendStatus,
+            workspaceId,
+          })
+          .returning();
+        if (!row) throw new Error("falha ao gravar mensagem");
+        return row;
+      },
+      /** Últimas `limit` mensagens (antes de `before`, se vier), em ordem cronológica. */
+      listFor: async (conversationId: string, opts: ListMessagesOptions) => {
+        const rows = await db
+          .select()
+          .from(messages)
+          .where(
+            and(
+              eq(messages.conversationId, conversationId),
+              eq(messages.workspaceId, workspaceId),
+              opts.before ? lt(messages.id, opts.before) : undefined,
+            ),
+          )
+          .orderBy(desc(messages.id))
+          .limit(clampLimit(opts.limit, 50));
+        return rows.reverse();
+      },
+      /** Resultado do envio; `erro` guarda a mensagem de erro, os outros a limpam. */
+      setSendStatus: async (
+        id: string,
+        status: SendStatus,
+        opts: { error?: string | null; externalId?: string | null } = {},
+      ) => {
+        const [row] = await db
+          .update(messages)
+          .set({
+            sendStatus: status,
+            sendError: status === "erro" ? (opts.error ?? null) : null,
+            ...(opts.externalId !== undefined ? { externalId: opts.externalId } : {}),
+            updatedAt: new Date(),
+          })
+          .where(and(eq(messages.id, id), eq(messages.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+    },
+
+    quickReplies: {
+      list: () =>
+        db
+          .select()
+          .from(quickReplies)
+          .where(eq(quickReplies.workspaceId, workspaceId))
+          .orderBy(asc(quickReplies.shortcut), asc(quickReplies.id)),
+      /** Atalho repetido no workspace → `DuplicateShortcutError`. */
+      insert: insertQuickReply,
+      update: async (id: string, patch: QuickReplyPatch) => {
+        try {
+          const [row] = await db
+            .update(quickReplies)
+            .set({ ...sanitize(patch), updatedAt: new Date() })
+            .where(and(eq(quickReplies.id, id), eq(quickReplies.workspaceId, workspaceId)))
+            .returning();
+          return row ?? null;
+        } catch (err) {
+          if (isUniqueViolation(err)) throw new DuplicateShortcutError(patch.shortcut ?? "");
+          throw err;
+        }
+      },
+      remove: async (id: string) => {
+        const [row] = await db
+          .delete(quickReplies)
+          .where(and(eq(quickReplies.id, id), eq(quickReplies.workspaceId, workspaceId)))
+          .returning();
+        return row ?? null;
+      },
+    },
+
+    media: {
+      insert: async (input: NewMedia) => {
+        const [row] = await db
+          .insert(mediaObjects)
+          .values({ ...sanitize(input), workspaceId })
+          .returning();
+        if (!row) throw new Error("falha ao gravar mídia");
+        return row;
+      },
+      get: async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(mediaObjects)
+          .where(and(eq(mediaObjects.id, id), eq(mediaObjects.workspaceId, workspaceId)));
+        return row ?? null;
+      },
+    },
+
     runs: {
       insert: async (input: NewRun) => {
         const [version] = await db
@@ -766,6 +1331,7 @@ export function scoped(db: DbExecutor, workspaceId: string) {
         if (!version || version.attendantId !== input.attendantId) {
           throw new Error("versão não encontrada para este atendente");
         }
+        await assertConversation(input.conversationId);
         const [row] = await db
           .insert(agentRuns)
           .values({ ...sanitize(input), workspaceId })
