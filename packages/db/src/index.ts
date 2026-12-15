@@ -34,6 +34,11 @@ export type {
   AssistantStep,
   AssistantThread,
 } from "./copilot.ts";
+export {
+  type CopilotCredential,
+  findActiveCopilotCredential,
+  touchCopilotCredential,
+} from "./copilot-credentials.ts";
 export { newId } from "./ids.ts";
 export { migrationsFolder, runMigrations } from "./migrate.ts";
 export { getByPublicKey, getBySlug, type PublicInbox } from "./public.ts";

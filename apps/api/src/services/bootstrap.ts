@@ -84,3 +84,13 @@ export async function findMembershipOf(
   const { role, ...workspace } = row;
   return { workspace, role };
 }
+
+/** Nome e e-mail do usuário (identidade dos pedidos internos com passe). */
+export async function findUserProfile(db: Db, userId: string): Promise<Identity["user"] | null> {
+  const [row] = await db
+    .select({ id: user.id, name: user.name, email: user.email })
+    .from(user)
+    .where(eq(user.id, userId))
+    .limit(1);
+  return row ?? null;
+}

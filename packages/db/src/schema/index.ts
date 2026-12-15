@@ -4,6 +4,7 @@ export * from "./auth.ts";
 export * from "./connectors.ts";
 export * from "./conversations.ts";
 export * from "./copilot.ts";
+export * from "./copilot-credentials.ts";
 export * from "./inboxes.ts";
 export * from "./knowledge.ts";
 export * from "./media.ts";

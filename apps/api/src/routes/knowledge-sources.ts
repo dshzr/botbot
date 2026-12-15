@@ -4,6 +4,7 @@ import multipart from "@fastify/multipart";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
+  cleanFilename,
   type Enqueue,
   knowledgeService,
   MAX_UPLOAD_BYTES,
@@ -17,6 +18,14 @@ import { IdParams, invalidBody, issuesOf, notFound, queueUnavailable, UUID } fro
 
 const SourceParams = z.object({ id: z.string().regex(UUID), sourceId: z.string().regex(UUID) });
 const UrlBody = z.object({ url: z.string().trim().min(1).max(2000) });
+/** Texto colado: até 1 MB em UTF-8 (o resto passa pelo mesmo caminho do upload `.md`). */
+const MAX_TEXT_BYTES = 1024 * 1024;
+const TextBody = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    text: z.string().trim().min(1).max(MAX_TEXT_BYTES),
+  })
+  .strict();
 
 export const toSource = (s: SourceRow) => ({
   id: s.id,
@@ -61,6 +70,39 @@ export async function knowledgeSourceRoutes(
     } catch (err) {
       if (err instanceof UrlNotAllowedError) {
         return reply.code(400).send({ error: "url_nao_permitida" });
+      }
+      if (err instanceof QueueUnavailableError) return queueUnavailable(reply);
+      throw err;
+    }
+  });
+
+  /**
+   * Fonte de texto colado (Copiloto: texto extraído de um anexo ou ditado pelo dono). Vira um
+   * arquivo `.md` e segue o mesmo caminho do upload: 201 `Source`, 400 corpo inválido, 413 grande.
+   */
+  app.post("/api/faqs/:id/sources/text", async (request, reply) => {
+    const params = IdParams.safeParse(request.params);
+    if (!params.success) return notFound(reply);
+    const { workspaceId } = request.ctx;
+    if (!(await hasFaq(workspaceId, params.data.id))) return notFound(reply);
+    const body = TextBody.safeParse(request.body ?? {});
+    if (!body.success) return invalidBody(reply, issuesOf(body.error));
+    const bytes = new TextEncoder().encode(body.data.text);
+    if (bytes.byteLength > MAX_TEXT_BYTES) {
+      return reply.code(413).send({ error: "arquivo_grande_demais" });
+    }
+    const base = cleanFilename(body.data.title).replace(/\.(md|markdown|txt)$/i, "");
+    try {
+      const source = await svc(workspaceId).uploadFile(params.data.id, {
+        filename: `${base}.md`,
+        type: "text/markdown",
+        bytes,
+      });
+      return reply.code(201).send(toSource(source));
+    } catch (err) {
+      if (err instanceof UploadError) {
+        const status = err.code === "arquivo_grande_demais" ? 413 : 415;
+        return reply.code(status).send({ error: err.code });
       }
       if (err instanceof QueueUnavailableError) return queueUnavailable(reply);
       throw err;

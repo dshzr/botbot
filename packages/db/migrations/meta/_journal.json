@@ -71,6 +71,13 @@
       "when": 1797370759877,
       "tag": "0009_copilot",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797372096410,
+      "tag": "0010_copilot_credentials",
+      "breakpoints": true
     }
   ]
 }

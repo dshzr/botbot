@@ -34,6 +34,7 @@ import { embeddingRoutes } from "./routes/embedding.ts";
 import { faqRoutes } from "./routes/faqs.ts";
 import { inboxRoutes } from "./routes/inboxes.ts";
 import { knowledgeSourceRoutes } from "./routes/knowledge-sources.ts";
+import { mcpRoutes } from "./routes/mcp.ts";
 import { meRoutes } from "./routes/me.ts";
 import { mediaRoutes } from "./routes/media.ts";
 import { playgroundRoutes } from "./routes/playground.ts";
@@ -46,6 +47,7 @@ import { whatsappRoutes } from "./routes/whatsapp.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
 import { wsRoutes } from "./routes/ws.ts";
 import type { ApiPipelineDeps, ApiQueues } from "./services/conversations.ts";
+import { createInternalGrants, type InternalGrants } from "./services/internal-grants.ts";
 import type { Enqueue, UrlLookup } from "./services/knowledge.ts";
 import {
   createSubscriptionManager,
@@ -61,6 +63,8 @@ export type ServerDeps = {
   logStream?: Writable;
   /** Intervalo do `: ping` da janela de teste (padrão 15 s; menor nos testes). */
   playgroundPingMs?: number;
+  /** MCP interno do Copiloto: limite por credencial e minuto (padrão 120; testes baixam). */
+  mcpRateLimitPerMin?: number;
   /** Troca o resolvedor de embeddings do workspace (testes). */
   embedderFor?: (
     workspaceId: string,
@@ -139,6 +143,8 @@ declare module "fastify" {
   interface FastifyInstance {
     /** Hub de tempo real do processo (estatísticas usadas nos testes). */
     realtime: Pick<Hub, "stats">;
+    /** Passes internos das ferramentas do catálogo do Copiloto (MCP e runtime). */
+    internalGrants: InternalGrants;
   }
 }
 
@@ -185,7 +191,9 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       socket.terminate();
     },
   });
-  app.register(sessionPlugin, { auth, db, webUrl: env.WEB_URL });
+  const grants = createInternalGrants();
+  app.decorate("internalGrants", grants);
+  app.register(sessionPlugin, { auth, db, webUrl: env.WEB_URL, grants });
   app.register(authRoutes, { auth, env });
   app.register(setupRoutes, { db, auth, env });
   app.register(meRoutes);
@@ -346,6 +354,12 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     createProvider: makeProvider,
     ...(deps.connectorFetch ? { connectorFetch: deps.connectorFetch } : {}),
     ...(deps.playgroundPingMs !== undefined ? { pingIntervalMs: deps.playgroundPingMs } : {}),
+  });
+
+  app.register(mcpRoutes, {
+    db,
+    grants,
+    ...(deps.mcpRateLimitPerMin !== undefined ? { rateLimitPerMin: deps.mcpRateLimitPerMin } : {}),
   });
 
   return app;

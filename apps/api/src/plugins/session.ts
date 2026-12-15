@@ -3,7 +3,13 @@ import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyRequest } from "fastify";
 import fp from "fastify-plugin";
 import { AUTH_BASE_PATH, type Auth } from "../auth.ts";
-import { findMembershipOf, type Identity, type Role } from "../services/bootstrap.ts";
+import {
+  findMembershipOf,
+  findUserProfile,
+  type Identity,
+  type Role,
+} from "../services/bootstrap.ts";
+import { INTERNAL_GRANT_HEADER, type InternalGrants } from "../services/internal-grants.ts";
 
 export type RequestCtx = { userId: string; workspaceId: string; role: Role };
 
@@ -49,7 +55,13 @@ function isMultipart(contentType: string | undefined): boolean {
   return contentType?.split(";")[0]?.trim().toLowerCase() === "multipart/form-data";
 }
 
-export const sessionPlugin = fp<{ auth: Auth; db: Db; webUrl: string }>(async (app, opts) => {
+export const sessionPlugin = fp<{
+  auth: Auth;
+  db: Db;
+  webUrl: string;
+  /** Passes internos (`app.inject` das ferramentas do catálogo); ver `internal-grants.ts`. */
+  grants?: InternalGrants;
+}>(async (app, opts) => {
   const { auth, db } = opts;
   const webOrigin = new URL(opts.webUrl).origin;
   app.decorateRequest("ctx", null as unknown as RequestCtx);
@@ -84,6 +96,24 @@ export const sessionPlugin = fp<{ auth: Auth; db: Db; webUrl: string }>(async (a
     if (request.routeOptions.config?.public === true) return;
     // Preflight do CORS: o @fastify/cors responde antes; aqui só por garantia.
     if (request.method === "OPTIONS" && request.headers["access-control-request-method"]) return;
+
+    // Pedido interno com passe (só `app.inject` do próprio processo conhece o valor): mesma
+    // identidade da credencial, conferindo que o usuário segue no MESMO workspace.
+    const grantKey = request.headers[INTERNAL_GRANT_HEADER];
+    if (grantKey !== undefined) {
+      const grant = typeof grantKey === "string" ? opts.grants?.get(grantKey) : null;
+      if (!grant) return reply.code(401).send({ error: "unauthorized" });
+      const [member, profile] = await Promise.all([
+        findMembershipOf(db, grant.userId),
+        findUserProfile(db, grant.userId),
+      ]);
+      if (!member || !profile || member.workspace.id !== grant.workspaceId) {
+        return reply.code(401).send({ error: "unauthorized" });
+      }
+      request.ctx = { userId: grant.userId, workspaceId: member.workspace.id, role: member.role };
+      request.identity = { user: profile, workspace: member.workspace };
+      return;
+    }
 
     // `returnHeaders`: quando a sessão passa de `updateAge` (1 dia), o Better Auth estende o
     // vencimento e devolve o cookie novo — sem repassá-lo, o dono cairia a cada 7 dias.
