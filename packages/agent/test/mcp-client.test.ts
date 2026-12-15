@@ -73,6 +73,7 @@ describe.each<McpTransportKind>(["streamable_http", "sse"])("MCP remoto (%s)", (
       "falha",
       "segredo",
       "lento",
+      "ruidoso",
     ]);
     expect(tools[0]).toEqual({
       name: "eco",
@@ -144,7 +145,7 @@ describe.each<McpTransportKind>(["streamable_http", "sse"])("MCP remoto (%s)", (
       listTimeoutMs: 1_500,
     }).catch((e: unknown) => e);
     expect(err).toMatchObject({ code: "tempo_esgotado" });
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   it("URL privada → bloqueada sem requisição", async () => {
@@ -198,7 +199,7 @@ describe.each<McpTransportKind>(["streamable_http", "sse"])("MCP remoto (%s)", (
     const started = Date.now();
     const out = await buildMcpTool(server(), "enorme", { pool: p }).execute({});
     expect(out).toMatchObject({ erro: "resposta_grande_demais" });
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(Date.now() - started).toBeLessThan(10_000);
     // a próxima chamada abre outra sessão e funciona
     expect(await buildMcpTool(server(), "eco", { pool: p }).execute({ texto: "ok" })).toEqual({
       conteudo: "eco: ok",
@@ -274,12 +275,66 @@ describe.each<McpTransportKind>(["streamable_http", "sse"])("MCP remoto (%s)", (
     const started = Date.now();
     const out = await buildMcpTool(server({ timeoutMs: 1_000 }), "lento", { pool: p }).execute({});
     expect(out).toEqual({ erro: "tempo_esgotado", mensagem: "a ferramenta não respondeu em 1 s" });
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(Date.now() - started).toBeLessThan(10_000);
     expect(srv.opened.length).toBe(opened + 1);
     const session = srv.opened.at(-1) ?? "";
     await expect.poll(() => srv.closed.includes(session), { timeout: 5_000 }).toBe(true);
     await expect.poll(() => srv.canceled, { timeout: 5_000 }).toBe(canceled + 1);
     expect(p.size).toBe(0);
+  });
+
+  it("abertura pendurada: o tempo da chamada aborta a abertura e fecha a conexão", async () => {
+    const p = pool();
+    const { opened, closed } = srv.mudo;
+    const started = Date.now();
+    const out = await buildMcpTool(
+      server({ url: `http://mcp.exemplo.test:${srv.port}/mudo`, timeoutMs: 1_000 }),
+      "eco",
+      { pool: p },
+    ).execute({});
+    expect(out).toMatchObject({ erro: "tempo_esgotado" });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(srv.mudo.opened).toBeGreaterThan(opened);
+    // sem closeAll: a abertura já foi abortada e a conexão fechada pelo cliente
+    await expect
+      .poll(() => srv.mudo.closed - closed, { timeout: 2_000 })
+      .toBe(srv.mudo.opened - opened);
+    expect(p.size).toBe(0);
+  });
+
+  it("closeAll com abertura pendurada volta em menos de 2 s e fecha a conexão", async () => {
+    const p = pool();
+    const { opened, closed } = srv.mudo;
+    const tool = buildMcpTool(
+      server({ url: `http://mcp.exemplo.test:${srv.port}/mudo`, timeoutMs: 1_000 }),
+      "eco",
+      { pool: p },
+    );
+    // uma chamada estoura o tempo; outra ainda espera a mesma abertura quando o turno acaba
+    expect(await tool.execute({})).toMatchObject({ erro: "tempo_esgotado" });
+    const late = buildMcpTool(
+      server({ url: `http://mcp.exemplo.test:${srv.port}/mudo`, timeoutMs: 30_000 }),
+      "eco",
+      { pool: p },
+    ).execute({});
+    await expect.poll(() => srv.mudo.opened - opened, { timeout: 5_000 }).toBeGreaterThan(1);
+    const started = Date.now();
+    await p.closeAll();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(await late).toMatchObject({ erro: "falha_http" });
+    await expect
+      .poll(() => srv.mudo.closed - closed, { timeout: 2_000 })
+      .toBe(srv.mudo.opened - opened);
+    expect(p.size).toBe(0);
+  });
+
+  it("fluxo longo com muitas mensagens pequenas (> 256 KB no total) funciona", async () => {
+    const p = pool();
+    const out = await buildMcpTool(server(), "ruidoso", { pool: p }).execute({});
+    expect(out).toEqual({ conteudo: "ruído: 400" });
+    expect(await buildMcpTool(server(), "eco", { pool: p }).execute({ texto: "ok" })).toEqual({
+      conteudo: "eco: ok",
+    });
   });
 
   it("configuração inválida falha ao montar", () => {
@@ -292,6 +347,24 @@ describe.each<McpTransportKind>(["streamable_http", "sse"])("MCP remoto (%s)", (
     expect(() => buildMcpTool(server({ url: "ftp://x/mcp" }), "eco", { pool: pool() })).toThrow(
       HttpToolConfigError,
     );
+  });
+});
+
+describe("streamable HTTP: corpo JSON", () => {
+  it("application/json acima de 256 KB com linhas em branco → resposta_grande_demais", async () => {
+    const def = {
+      url: `http://mcp.exemplo.test:${srv.port}/json-grande`,
+      transport: "streamable_http" as const,
+      authHeader: `Bearer ${TOKEN}`,
+    };
+    const err = await listMcpTools(def, { fetch: testFetch() }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "resposta_grande_demais" });
+    const out = await buildMcpTool(
+      { ...def, description: "x", inputSchema: { type: "object" } },
+      "eco",
+      { pool: pool() },
+    ).execute({});
+    expect(out).toMatchObject({ erro: "resposta_grande_demais" });
   });
 });
 

@@ -30,12 +30,12 @@ export type McpClientDeps = {
  */
 export class McpConnectionError extends Error {
   override name = "McpConnectionError";
-  constructor(
-    readonly code: ConnectorToolErrorCode,
-    message: string,
-    readonly status?: number,
-  ) {
+  readonly code: ConnectorToolErrorCode;
+  readonly status?: number;
+  constructor(code: ConnectorToolErrorCode, message: string, status?: number) {
     super(message);
+    this.code = code;
+    if (status !== undefined) this.status = status;
   }
 }
 
@@ -69,13 +69,15 @@ export type McpSession = {
 const NULL_BODY = new Set([101, 204, 205, 304]);
 
 /**
- * Limita cada mensagem a `max` bytes: conta desde a última linha em branco (fim de evento SSE), de
- * modo que o fluxo SSE longo da sessão não estoura por acumular, mas um evento ou corpo JSON grande
- * estoura. Passou: erro no fluxo (a origem é cancelada, a conexão fecha) e `onTrip`.
+ * Limita o corpo a `max` bytes. Em `text/event-stream` (`sse`), conta por mensagem: zera na linha
+ * em branco que fecha cada evento, para o fluxo longo da sessão não estourar por acumular. Em
+ * qualquer outro tipo (JSON...), conta o corpo inteiro: linha em branco não zera nada. Passou: erro
+ * no fluxo (a origem é cancelada, a conexão fecha) e `onTrip`.
  */
 function limitMessages(
   body: ReadableStream<Uint8Array>,
   max: number,
+  sse: boolean,
   onTrip: () => void,
 ): ReadableStream<Uint8Array> {
   let since = 0;
@@ -84,15 +86,17 @@ function limitMessages(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, ctrl) {
         for (const b of chunk) {
-          if (b === 10) {
-            if (lf) {
-              since = 0;
+          if (sse) {
+            if (b === 10) {
+              if (lf) {
+                since = 0;
+                lf = false;
+                continue;
+              }
+              lf = true;
+            } else if (b !== 13) {
               lf = false;
-              continue;
             }
-            lf = true;
-          } else if (b !== 13) {
-            lf = false;
           }
           if (++since > max) {
             onTrip();
@@ -105,6 +109,11 @@ function limitMessages(
     }),
   );
 }
+
+/** `text/event-stream`, sem os parâmetros e sem diferenciar maiúsculas. */
+const isEventStream = (res: Response) =>
+  (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ===
+  "text/event-stream";
 
 const urlOf = (input: string | URL | Request): URL =>
   new URL(input instanceof Request ? input.url : String(input));
@@ -136,7 +145,7 @@ function sessionFetch(base: typeof fetch, origin: string, state: SessionState): 
       state.errorStatus = res.status;
     }
     if (!res.body || NULL_BODY.has(res.status)) return res;
-    const body = limitMessages(res.body, HTTP_TOOL_MAX_RESPONSE_BYTES, () => {
+    const body = limitMessages(res.body, HTTP_TOOL_MAX_RESPONSE_BYTES, isEventStream(res), () => {
       state.tooLarge = true;
       trip(new ResponseTooLargeError());
     });
@@ -355,15 +364,31 @@ const keyOf = (def: McpServerDef) =>
     .update(`${def.transport}\0${def.url}\0${def.authHeader ?? ""}`)
     .digest("hex");
 
+const turnOver = () => new McpConnectionError("falha_http", "o turno já terminou");
+
+type Opening = {
+  key: string;
+  ac: AbortController;
+  /** Chamadas que ainda esperam esta abertura; `null` = alguma espera sem prazo. */
+  waiting: number | null;
+};
+
 /**
  * Sessões MCP de um turno: abre uma por servidor na primeira chamada e reusa nas seguintes.
- * `closeAll()` no fim do turno encerra todas (idempotente); depois dele nada novo abre.
+ * `closeAll()` no fim do turno aborta as aberturas pendentes e encerra todas as sessões
+ * (idempotente); depois dele nada novo abre.
  */
 export class McpSessionPool {
   #sessions = new Map<string, Promise<McpSession>>();
+  /** Aberturas em andamento: abortadas no `closeAll()` ou quando ninguém mais espera por elas. */
+  #opening = new Map<Promise<McpSession>, Opening>();
   #closed = false;
 
-  constructor(private readonly deps: McpClientDeps = {}) {}
+  readonly #deps: McpClientDeps;
+
+  constructor(deps: McpClientDeps = {}) {
+    this.#deps = deps;
+  }
 
   get closed(): boolean {
     return this.#closed;
@@ -374,29 +399,61 @@ export class McpSessionPool {
     return this.#sessions.size;
   }
 
-  acquire(def: McpServerDef): Promise<McpSession> {
-    if (this.#closed) {
-      return Promise.reject(new McpConnectionError("falha_http", "o turno já terminou"));
-    }
+  /**
+   * Sessão do servidor (abre na primeira vez). `signal` é o prazo de quem chama: abortou, a espera
+   * rejeita com o motivo dele e, se ninguém mais espera a mesma abertura, a abertura é abortada
+   * (fecha a conexão em vez de deixá-la pendurada até o limite de 15 s).
+   */
+  acquire(def: McpServerDef, signal?: AbortSignal): Promise<McpSession> {
+    if (this.#closed) return Promise.reject(turnOver());
     const key = keyOf(def);
-    const existing = this.#sessions.get(key);
-    if (existing) return existing;
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(new McpTimeout()), MCP_LIST_TIMEOUT_MS);
-    const opening = openMcpSession(def, this.deps, ac.signal)
-      .then(async (session) => {
-        if (this.#closed) {
-          await session.close();
-          throw new McpConnectionError("falha_http", "o turno já terminou");
-        }
-        return session;
-      })
-      .finally(() => clearTimeout(timer));
-    opening.catch(() => {
-      if (this.#sessions.get(key) === opening) this.#sessions.delete(key);
-    });
-    this.#sessions.set(key, opening);
-    return opening;
+    let session = this.#sessions.get(key);
+    if (!session) {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(new McpTimeout()), MCP_LIST_TIMEOUT_MS);
+      const opening: Promise<McpSession> = openMcpSession(def, this.#deps, ac.signal)
+        .then(async (s) => {
+          if (this.#closed) {
+            await s.close();
+            throw turnOver();
+          }
+          return s;
+        })
+        .finally(() => {
+          clearTimeout(timer);
+          this.#opening.delete(opening);
+        });
+      opening.catch(() => {
+        if (this.#sessions.get(key) === opening) this.#sessions.delete(key);
+      });
+      this.#opening.set(opening, { key, ac, waiting: 0 });
+      this.#sessions.set(key, opening);
+      session = opening;
+    }
+    return this.#wait(session, signal);
+  }
+
+  #wait(session: Promise<McpSession>, signal?: AbortSignal): Promise<McpSession> {
+    const opening = this.#opening.get(session);
+    if (!opening) return signal ? untilAborted(session, signal) : session;
+    if (!signal) {
+      opening.waiting = null;
+      return session;
+    }
+    if (signal.aborted) return Promise.reject(signal.reason);
+    if (opening.waiting !== null) opening.waiting++;
+    const onAbort = () => {
+      if (opening.waiting === null) return;
+      opening.waiting--;
+      if (opening.waiting > 0) return;
+      // ninguém mais espera: aborta e já tira do pool, para a próxima chamada abrir outra
+      if (this.#sessions.get(opening.key) === session) this.#sessions.delete(opening.key);
+      opening.ac.abort(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    const settled = () => signal.removeEventListener("abort", onAbort);
+    session.then(settled, settled);
+    return untilAborted(session, signal);
   }
 
   /** Tira a sessão do pool e encerra (depois de tempo esgotado ou fluxo quebrado). */
@@ -415,6 +472,7 @@ export class McpSessionPool {
 
   async closeAll(): Promise<void> {
     this.#closed = true;
+    for (const { ac } of this.#opening.values()) ac.abort(turnOver());
     const all = [...this.#sessions.values()];
     this.#sessions.clear();
     await Promise.allSettled(all.map((p) => p.then((s) => s.close())));
