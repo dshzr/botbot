@@ -1,5 +1,3 @@
-import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { z } from "zod";
 import { createGuardedFetch, type LookupAll, UnsafeBaseUrlError } from "../providers/ssrf.ts";
 import type { BotTool } from "../turn/types.ts";
 import {
@@ -13,17 +11,23 @@ import {
   truncateText,
 } from "./limits.ts";
 import {
+  compileInputSchema,
+  fail,
+  findCause,
+  HttpToolConfigError,
+  makeRedactor,
+  modelSchema,
+  summarizeValidation,
+} from "./shared.ts";
+import {
   hostAllowed,
   renderJsonBody,
   renderUrlTemplate,
   TemplateVariableError,
 } from "./template.ts";
-import type { HttpToolDef, HttpToolErrorCode, HttpToolFailure, HttpToolResult } from "./types.ts";
+import type { HttpToolDef, HttpToolResult } from "./types.ts";
 
-/** Ferramenta mal configurada (esquema, tempo limite, segredo faltando): erro ao montar, nunca na conversa. */
-export class HttpToolConfigError extends Error {
-  override name = "HttpToolConfigError";
-}
+export { HttpToolConfigError };
 
 export type HttpToolDeps = {
   /** Fetch a usar; o padrão é o protegido no modo estrito. Só testes trocam. */
@@ -33,13 +37,6 @@ export type HttpToolDeps = {
 };
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
-const SECRET_MARK = "[segredo]";
-/** Máximo de itens do erro de validação mandados ao modelo. */
-const MAX_VALIDATION_ITEMS = 5;
-
-const fail = (erro: HttpToolErrorCode, mensagem: string, extra: Partial<HttpToolFailure> = {}) =>
-  ({ erro, mensagem, ...extra }) satisfies HttpToolFailure;
-
 class TimeoutAbort extends Error {
   override name = "TimeoutAbort";
 }
@@ -48,38 +45,6 @@ class TooManyRedirects extends Error {
 }
 class HostNotAllowed extends Error {
   override name = "HostNotAllowed";
-}
-
-/** Resumo do Ajv para o modelo: caminho + regra, no máximo 5 itens, sem ecoar valores. */
-function summarize(errors: ErrorObject[] | null | undefined): string {
-  const items = (errors ?? []).slice(0, MAX_VALIDATION_ITEMS).map((e) => {
-    const extra =
-      e.keyword === "additionalProperties"
-        ? ` (${String((e.params as { additionalProperty?: string }).additionalProperty).slice(0, 48)})`
-        : e.keyword === "required"
-          ? ` (${String((e.params as { missingProperty?: string }).missingProperty).slice(0, 48)})`
-          : "";
-    return `${e.instancePath || "(raiz)"}: ${(e.message ?? "inválido").slice(0, 120)}${extra}`;
-  });
-  return items.join("; ") || "argumentos inválidos";
-}
-
-/** Esquema Zod que o modelo enxerga (a validação de verdade é a do Ajv, dentro do `execute`). */
-function modelSchema(schema: Record<string, unknown>): z.ZodTypeAny {
-  try {
-    const converted = z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]);
-    if ((converted as { shape?: unknown }).shape) return converted as z.ZodTypeAny;
-  } catch {
-    // palavra-chave que o Zod não converte: o modelo vê um objeto livre e o Ajv valida
-  }
-  return z.looseObject({});
-}
-
-function findCause<T extends Error>(err: unknown, type: new (...a: never[]) => T): T | null {
-  for (let e: unknown = err, i = 0; e && i < 6; e = (e as { cause?: unknown }).cause, i++) {
-    if (e instanceof type) return e;
-  }
-  return null;
 }
 
 /**
@@ -93,19 +58,7 @@ export function buildHttpTool(
   secrets: Record<string, string>,
   deps: HttpToolDeps = {},
 ): BotTool {
-  if (def.inputSchema?.type !== "object") {
-    throw new HttpToolConfigError(
-      `ferramenta ${def.name}: o esquema de entrada precisa ser um objeto`,
-    );
-  }
-  let validate: ValidateFunction;
-  try {
-    validate = new Ajv({ strict: false, allErrors: true, coerceTypes: false }).compile(
-      def.inputSchema,
-    );
-  } catch {
-    throw new HttpToolConfigError(`ferramenta ${def.name}: esquema de entrada inválido`);
-  }
+  const validate = compileInputSchema(def.name, def.inputSchema);
   const timeoutMs = def.timeoutMs ?? HTTP_TOOL_TIMEOUT_DEFAULT_MS;
   if (
     !Number.isInteger(timeoutMs) ||
@@ -133,16 +86,7 @@ export function buildHttpTool(
       fixedHeaders.push([h.name, h.value]);
     }
   }
-  const secretValues = secretHeaders.map(([, v]) => v).filter((v) => v.length > 0);
-  const redact = (text: string): string => {
-    let out = text;
-    for (const s of secretValues) {
-      for (const form of [s, JSON.stringify(s).slice(1, -1), encodeURIComponent(s)]) {
-        if (form) out = out.split(form).join(SECRET_MARK);
-      }
-    }
-    return out;
-  };
+  const redact = makeRedactor(secretHeaders.map(([, v]) => v));
   const doFetch =
     deps.fetch ??
     createGuardedFetch({ allowPrivate: false, ...(deps.lookup ? { lookup: deps.lookup } : {}) });
@@ -260,7 +204,8 @@ export function buildHttpTool(
     inputSchema: modelSchema(def.inputSchema),
     async execute(input: unknown): Promise<HttpToolResult> {
       const args = (input ?? {}) as Record<string, unknown>;
-      if (!validate(args)) return fail("argumentos_invalidos", summarize(validate.errors));
+      if (!validate(args))
+        return fail("argumentos_invalidos", summarizeValidation(validate.errors));
       try {
         return await call(args);
       } catch {
