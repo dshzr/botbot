@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createGuardedFetch, type LookupAll } from "@botbot/agent";
+import { createGuardedFetch, type HttpToolFailure, type LookupAll } from "@botbot/agent";
 import { encryptSecret, loadMasterKeys } from "@botbot/core";
 import { scoped } from "@botbot/db";
 import { makeWorkspace } from "@botbot/db/testing";
@@ -11,6 +11,7 @@ import {
   type McpTestServer,
   startMcpTestServer,
 } from "../../../packages/agent/test/fixtures/mcp-test-server.ts";
+import { breaksConnector } from "../src/routes/connectors.ts";
 import { useOwner, useTestServer } from "./helpers.ts";
 
 const MASTER = randomBytes(32).toString("base64");
@@ -41,6 +42,17 @@ let mcp: McpTestServer;
 beforeAll(async () => {
   api = createServer((r, res) => {
     hits.push({ url: r.url ?? "", auth: r.headers.authorization });
+    // Respostas de erro escolhidas pelo número do pedido; "lento" passa do tempo limite.
+    if (r.url === "/pedidos/lento") {
+      setTimeout(() => res.end("{}"), 3_000).unref();
+      return;
+    }
+    const forced = /^\/pedidos\/(\d{3})$/.exec(r.url ?? "")?.[1];
+    if (forced) {
+      res.writeHead(Number(forced), { "content-type": "application/json" });
+      res.end(JSON.stringify({ erro: `status ${forced}` }));
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json" });
     // Ecoa o cabeçalho: o teste confere que o segredo sai mascarado.
     res.end(JSON.stringify({ pedido: "1", situacao: "enviado", eco: r.headers.authorization }));
@@ -329,6 +341,69 @@ describe("rotas de conectores", SLOW, () => {
       payload: { allowedHosts: ["api.exemplo.test"] },
     });
     expect(fixed.json().connector).toMatchObject({ status: "unknown", lastError: null });
+  });
+
+  it("testar: 404 do exemplo deixa o conector ok; 500, 401 e tempo esgotado marcam erro", async () => {
+    const created = await createHttp({
+      tools: [{ ...httpBody().tools[0], timeoutMs: 1000 }],
+    });
+    const id = created.connector.id as string;
+    const run = async (pedido: string) => {
+      const res = await req({
+        method: "POST",
+        url: `/api/connectors/${id}/tools/${created.tools[0].id}/test`,
+        payload: { args: { pedido } },
+      });
+      expect(res.statusCode).toBe(200);
+      const conn = (await req({ method: "GET", url: `/api/connectors/${id}` })).json().connector;
+      return { test: res.json(), conn };
+    };
+
+    const r500 = await run("500");
+    expect(r500.test).toMatchObject({ ok: false, status: 500, error: { erro: "falha_http" } });
+    expect(r500.conn).toMatchObject({
+      status: "error",
+      lastError: "a API respondeu com status 500",
+    });
+
+    // Pedido que não existe: o servidor respondeu, o conector funciona. Erro só no resultado.
+    const r404 = await run("404");
+    expect(r404.test).toMatchObject({
+      ok: false,
+      status: 404,
+      error: { erro: "falha_http", mensagem: "a API respondeu com status 404" },
+    });
+    expect(JSON.parse(r404.test.body)).toEqual({ erro: "status 404" });
+    expect(r404.conn).toMatchObject({ status: "ok", lastError: null });
+    expect((await run("422")).conn.status).toBe("ok");
+
+    expect((await run("401")).conn).toMatchObject({ status: "error" });
+    expect((await run("403")).conn).toMatchObject({ status: "error" });
+
+    const slow = await run("lento");
+    expect(slow.test).toMatchObject({ ok: false, error: { erro: "tempo_esgotado" } });
+    expect(slow.conn).toMatchObject({ status: "error" });
+  });
+
+  it("breaksConnector: só falha de ligação ou configuração derruba o conector", () => {
+    const f = (erro: HttpToolFailure["erro"], status?: number): HttpToolFailure => ({
+      erro,
+      mensagem: "x",
+      ...(status === undefined ? {} : { status }),
+    });
+    expect(breaksConnector("http", f("falha_http", 404))).toBe(false);
+    expect(breaksConnector("http", f("falha_http", 409))).toBe(false);
+    expect(breaksConnector("http", f("falha_http", 401))).toBe(true);
+    expect(breaksConnector("http", f("falha_http", 403))).toBe(true);
+    expect(breaksConnector("http", f("falha_http", 502))).toBe(true);
+    expect(breaksConnector("http", f("falha_http"))).toBe(true);
+    expect(breaksConnector("http", f("tempo_esgotado"))).toBe(true);
+    expect(breaksConnector("http", f("dominio_nao_permitido"))).toBe(true);
+    expect(breaksConnector("http", f("endereco_nao_permitido"))).toBe(true);
+    expect(breaksConnector("mcp", f("falha_ferramenta"))).toBe(false);
+    // No MCP, status HTTP vem do handshake: é ligação.
+    expect(breaksConnector("mcp", f("falha_http", 404))).toBe(true);
+    expect(breaksConnector("mcp", f("falha_http"))).toBe(true);
   });
 
   it("400 dados_invalidos: nome, tempo limite, secretRef sem segredo, URL inválida", async () => {

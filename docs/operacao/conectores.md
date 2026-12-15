@@ -45,8 +45,12 @@ ao trocar URL/transporte/autenticação/ferramentas: `422 {error:"falha_mcp", me
 - **Testar** usa o mesmo fetch estrito do turno (SSRF, domínios, tempo limite, 256 KB). Host fora da
   lista → `ok:false`, `erro:"dominio_nao_permitido"`, `mensagem:"domínio não permitido"`. O corpo
   volta como texto, cortado em 4 KB, com segredos trocados por `[segredo]`. O resultado grava
-  `status`/`lastError` do conector (`ok` ou `error`), menos quando o erro é do argumento de teste
-  (`argumentos_invalidos`). Conector com `status:"error"` fica fora dos turnos até um teste OK ou
+  `status`/`lastError` do conector, menos quando o erro é do argumento de teste
+  (`argumentos_invalidos`, status fica como está). Vira `error` só falha de ligação ou
+  configuração: tempo esgotado, rede sem resposta, domínio/endereço barrado, conexão ou handshake
+  MCP, HTTP 401/403/5xx. Falha do exemplo (HTTP 4xx fora 401/403, ex.: pedido que não existe → 404;
+  erro da própria ferramenta MCP) deixa `ok`, sem `lastError`; o erro aparece só no resultado.
+  Conector com `status:"error"` fica fora dos turnos até um teste OK ou
   uma alteração.
 - **PATCH** que muda ferramentas, segredos, domínios ou servidor volta o status para `unknown`.
 - **Atendente**: os ids das ferramentas escolhidas vão em `config.tools.connectorToolIds` no

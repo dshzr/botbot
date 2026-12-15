@@ -702,11 +702,13 @@ export async function connectorRoutes(
       : null;
     const status = typeof r.status === "number" ? r.status : null;
     const payload = r.body !== undefined ? r.body : r.conteudo;
-    // Argumento errado é do teste, não do conector: o status fica como está.
+    // Argumento errado é do teste, não do conector: o status fica como está. Falha que só
+    // depende do exemplo (o servidor respondeu) deixa o conector "ok"; o erro aparece só aqui.
     if (failure?.erro !== "argumentos_invalidos") {
+      const broken = failure !== null && breaksConnector(connector.kind, failure);
       await sc.connectors.update(connector.id, {
-        status: failed ? "error" : "ok",
-        lastError: error ? error.mensagem.slice(0, 2000) : null,
+        status: broken ? "error" : "ok",
+        lastError: broken && error ? error.mensagem.slice(0, 2000) : null,
       });
     }
     request.log.info(
@@ -721,6 +723,21 @@ export async function connectorRoutes(
       error,
     };
   });
+}
+
+/**
+ * Se a falha de um teste é do conector (ligação ou configuração) e não do exemplo usado.
+ * Ligação: tempo esgotado, rede, domínio/endereço barrado, conexão ou handshake MCP, HTTP
+ * 401/403/5xx. Do exemplo: HTTP 4xx (fora 401/403) e erro da própria ferramenta MCP.
+ */
+export function breaksConnector(kind: string, failure: HttpToolFailure): boolean {
+  if (failure.erro === "falha_ferramenta") return false;
+  // No MCP, um status HTTP vem do handshake/transporte: sempre é ligação.
+  if (kind === "http" && failure.erro === "falha_http" && typeof failure.status === "number") {
+    const s = failure.status;
+    return s === 401 || s === 403 || s >= 500 || s < 400;
+  }
+  return true;
 }
 
 class ToolIdError extends Error {
