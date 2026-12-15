@@ -19,6 +19,7 @@ import { sessionPlugin } from "./plugins/session.ts";
 import { createHub, type Hub } from "./realtime/hub.ts";
 import { attendantRoutes } from "./routes/attendants.ts";
 import { authRoutes } from "./routes/auth.ts";
+import { cliUpdateRoutes } from "./routes/cli-updates.ts";
 import { embeddingRoutes } from "./routes/embedding.ts";
 import { faqRoutes } from "./routes/faqs.ts";
 import { knowledgeSourceRoutes } from "./routes/knowledge-sources.ts";
@@ -29,6 +30,7 @@ import { setupRoutes } from "./routes/setup.ts";
 import { subscriptionRoutes } from "./routes/subscriptions.ts";
 import { workspaceRoutes } from "./routes/workspace.ts";
 import { wsRoutes } from "./routes/ws.ts";
+import { type CliUpdater, createCliUpdater } from "./services/cli-updates.ts";
 import type { Enqueue, UrlLookup } from "./services/knowledge.ts";
 import {
   createSubscriptionManager,
@@ -59,6 +61,8 @@ export type ServerDeps = {
    * fixados (ou `CLAUDE_BIN`/`CODEX_BIN`) e o relógio do sistema; os testes injetam o relógio.
    */
   subscriptions?: SubscriptionManager;
+  /** Atualização dos CLIs das assinaturas. Padrão: registro `NPM_REGISTRY_URL` e `npm` do PATH. */
+  cliUpdater?: CliUpdater;
   /** Troca a fábrica de provedores (testes). Padrão: `createProvider` do `@botbot/agent`. */
   createProvider?: typeof defaultCreateProvider;
   /** Tempo real (WebSocket). Tudo opcional; os testes trocam o canal e encurtam os prazos. */
@@ -159,6 +163,15 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     createProvider: makeProvider,
   });
   app.register(subscriptionRoutes, { db, subscriptions });
+  app.register(cliUpdateRoutes, {
+    updater:
+      deps.cliUpdater ??
+      createCliUpdater({
+        dataDir: env.BOTBOT_DATA_DIR,
+        registryUrl: env.NPM_REGISTRY_URL,
+        npmBin: env.NPM_BIN,
+      }),
+  });
   app.register(attendantRoutes, { db });
   const embedderFor =
     deps.embedderFor ??

@@ -32,6 +32,9 @@ export function testEnv(overrides: Partial<Env> = {}): Env {
     S3_REGION: "us-east-1",
     // Só para validar o env: nada grava aqui. O `useTestServer` usa uma pasta temporária real.
     BOTBOT_DATA_DIR: join(tmpdir(), `botbot-test-env-${randomUUID()}`),
+    // Nunca o npm de verdade: os testes de atualização sobem um registro falso local.
+    NPM_REGISTRY_URL: "http://127.0.0.1:1",
+    NPM_BIN: "npm",
     OLLAMA_URL: "http://127.0.0.1:1/v1",
     EMBEDDINGS_FAKE: true,
     AGENT_SUBSCRIPTIONS_FAKE: false,
@@ -76,6 +79,7 @@ export function useTestServer(
       | "urlLookup"
       | "enqueue"
       | "subscriptions"
+      | "cliUpdater"
       | "createProvider"
       | "realtime"
     >

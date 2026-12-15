@@ -128,6 +128,48 @@ describe("janela de teste", () => {
     expect(runs[0]?.durationMs).toBeGreaterThanOrEqual(0);
   });
 
+  it("custo (P7-9): grava cost_usd com o preço do modelo em cache; sem preço → null", async () => {
+    const pricedId = await createProvider({ kind: "fake", name: "Falso com preço" });
+    const model = (id: string, priceIn: number | null, priceOut: number | null) => ({
+      id,
+      label: id,
+      contextTokens: 8192,
+      vision: false,
+      tools: true,
+      priceInPerMTok: priceIn,
+      priceOutPerMTok: priceOut,
+    });
+    await scoped(s.db(), o.workspaceId()).providers.modelsCache.put(pricedId, [
+      model("eco", 3, 15),
+      model("sem-preco", null, null),
+    ]);
+
+    const a = await setModel(await createAttendant("Custo"), {
+      providerId: pricedId,
+      model: "eco",
+    });
+    const res = await play(a.id, { messages: [msg("contact", "quanto custa?")] });
+    const usage = parseSse(res.body).find((e) => e.event === "usage")?.data as {
+      inputTokens: number;
+      outputTokens: number;
+      costUsd: number | null;
+    };
+    const expected = Math.round(usage.inputTokens * 3 + usage.outputTokens * 15) / 1e6;
+    expect(expected).toBeGreaterThan(0);
+    expect(usage.costUsd).toBe(expected);
+    const [run] = await runsOf(a.id);
+    expect(run?.billing).toBe("api");
+    expect(Number(run?.costUsd)).toBe(expected);
+
+    // Mesmo provedor, modelo fora da lista com preço → null.
+    const b = await setModel(await createAttendant("Sem preço"), {
+      providerId: pricedId,
+      model: "sem-preco",
+    });
+    await play(b.id, { messages: [msg("contact", "e agora?")] });
+    expect((await runsOf(b.id))[0]?.costUsd).toBeNull();
+  });
+
   it("histórico + bloco novo: responde à última mensagem do contato", async () => {
     const a = await setModel(await createAttendant("Eco 2"), { providerId: fakeId, model: "eco" });
     const res = await play(a.id, {

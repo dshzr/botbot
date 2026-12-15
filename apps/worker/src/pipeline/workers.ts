@@ -17,7 +17,7 @@ import { processAutoReturn } from "./timers-job.ts";
 
 export type PipelineWorkers = { close(): Promise<void> };
 
-/** Turnos de conversas diferentes em paralelo; a trava garante um por conversa. */
+/** Turnos de conversas diferentes em paralelo (padrão); a trava garante um por conversa. */
 export const INBOUND_CONCURRENCY = 4;
 
 /**
@@ -28,7 +28,11 @@ export const INBOUND_CONCURRENCY = 4;
 export async function startPipelineWorkers(
   deps: PipelineDeps,
   valkeyUrl: string,
-  opts: { prefix?: string } = {},
+  opts: {
+    prefix?: string;
+    /** `WORKER_TURN_CONCURRENCY`: turnos ao mesmo tempo (padrão 4). */
+    turnConcurrency?: number;
+  } = {},
 ): Promise<PipelineWorkers> {
   const base = {
     connection: connectionFromUrl(valkeyUrl),
@@ -40,7 +44,7 @@ export async function startPipelineWorkers(
   const inbound = new Worker<InboundJob>(
     INBOUND_QUEUE,
     (job, token) => processInbound(deps, job, token),
-    { ...base, concurrency: INBOUND_CONCURRENCY },
+    { ...base, concurrency: opts.turnConcurrency ?? INBOUND_CONCURRENCY },
   );
   const outbound = new Worker<OutboundJob>(OUTBOUND_QUEUE, (job) => processOutbound(deps, job), {
     ...base,

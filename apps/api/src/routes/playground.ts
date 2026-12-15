@@ -2,7 +2,9 @@ import {
   CHATGPT_NOT_CONNECTED_MESSAGE,
   type ChatMessage,
   CLAUDE_NOT_CONNECTED_MESSAGE,
+  costUsd,
   type createProvider,
+  type ModelInfo,
   type ModelProvider,
   ProviderConfigError,
   redactSecret,
@@ -263,10 +265,26 @@ export async function playgroundRoutes(
     }
     const durationMs = Math.round(performance.now() - started);
 
-    const producer = (result?.usedFallback && fallback ? fallback.row : principal.row).kind;
+    const producerRow = result?.usedFallback && fallback ? fallback.row : principal.row;
+    const producer = producerRow.kind;
     const billing = (SUBSCRIPTION_KINDS as readonly string[]).includes(producer)
       ? "subscription"
       : "api";
+    const usedModel = result?.model ?? modelId;
+    // P7-9: preço da lista de modelos em cache do provedor que respondeu; sem preço → null.
+    let cost: number | null = null;
+    if (result && billing === "api") {
+      try {
+        const cached = await scoped(db, workspaceId).providers.modelsCache.get(producerRow.id);
+        const models = Array.isArray(cached?.models) ? (cached.models as ModelInfo[]) : [];
+        cost = costUsd(result.usage, models.find((m) => m?.id === usedModel) ?? null, billing);
+      } catch (err) {
+        request.log.warn(
+          { errorType: err instanceof Error ? err.name : typeof err },
+          "custo indisponível",
+        );
+      }
+    }
     try {
       await scoped(db, workspaceId).runs.insert({
         attendantId: attendant.id,
@@ -274,10 +292,10 @@ export async function playgroundRoutes(
         conversationId: null,
         providerKind: producer,
         billing,
-        model: result?.model ?? modelId,
+        model: usedModel,
         inputTokens: result?.usage.inputTokens ?? 0,
         outputTokens: result?.usage.outputTokens ?? 0,
-        costUsd: null,
+        costUsd: cost === null ? null : cost.toFixed(6),
         durationMs,
         status: result?.status ?? "error",
         error: result?.error != null ? redact(result.error) : failure,
@@ -327,6 +345,7 @@ export async function playgroundRoutes(
         model: result.model,
         usedFallback: result.usedFallback,
         billing,
+        costUsd: cost,
       });
     } else {
       send("error", { message: INTERNAL_ERROR_MESSAGE });

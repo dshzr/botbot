@@ -82,8 +82,9 @@ const pipeline = await startPipelineWorkers(
     now: () => new Date(),
   },
   env.VALKEY_URL,
+  { turnConcurrency: env.WORKER_TURN_CONCURRENCY },
 );
-log.info("worker do atendimento no ar");
+log.info({ turnConcurrency: env.WORKER_TURN_CONCURRENCY }, "worker do atendimento no ar");
 
 // Backup diário: com BACKUP_ENABLED=false nada é agendado (e um agendamento antigo é removido).
 const backupQueue = createBackupQueue(env.VALKEY_URL);

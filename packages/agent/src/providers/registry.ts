@@ -3,6 +3,7 @@ import { claudeSubscriptionProvider } from "./claude-subscription/index.ts";
 import { chatgptSubscriptionProvider } from "./codex/index.ts";
 import { fakeProvider } from "./fake.ts";
 import { googleProvider } from "./google.ts";
+import { resolveCliBin } from "./managed-bin.ts";
 import { openaiProvider } from "./openai.ts";
 import { openaiCompatibleProvider } from "./openai-compatible.ts";
 import { openrouterProvider } from "./openrouter.ts";
@@ -39,12 +40,12 @@ export function createProvider(rec: ProviderRecord, opts: ProviderOptions): Mode
     case "claude_subscription":
       return claudeSubscriptionProvider({
         dirs: { claude: subscriptionDirs(opts.dataDir, rec.workspaceId).claude },
-        bin: opts.claudeBin,
+        bin: resolveCliBin(opts.claudeBin, opts.dataDir, "claude"),
       });
     case "chatgpt_subscription":
       return chatgptSubscriptionProvider({
         dirs: { codex: subscriptionDirs(opts.dataDir, rec.workspaceId).codex },
-        bin: opts.codexBin,
+        bin: resolveCliBin(opts.codexBin, opts.dataDir, "codex"),
       });
     case "fake":
       return fakeProvider();

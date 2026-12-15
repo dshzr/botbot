@@ -35,6 +35,17 @@ describe("env do worker", () => {
     expect(loadEnv({ ...base, CODEX_BIN: "/tmp/x" }).CODEX_BIN).toBe("/tmp/x");
   });
 
+  it("WORKER_TURN_CONCURRENCY: padrão 4, aceita de 1 a 32 e recusa o resto", () => {
+    expect(loadEnv(base).WORKER_TURN_CONCURRENCY).toBe(4);
+    expect(loadEnv({ ...base, WORKER_TURN_CONCURRENCY: "1" }).WORKER_TURN_CONCURRENCY).toBe(1);
+    expect(loadEnv({ ...base, WORKER_TURN_CONCURRENCY: "32" }).WORKER_TURN_CONCURRENCY).toBe(32);
+    for (const bad of ["0", "33", "2.5", "-1", "muitos"]) {
+      expect(() => loadEnv({ ...base, WORKER_TURN_CONCURRENCY: bad }), bad).toThrow(
+        /WORKER_TURN_CONCURRENCY/,
+      );
+    }
+  });
+
   it("lista o que falta", () => {
     expect(() => loadEnv({})).toThrow(/DATABASE_URL[\s\S]*VALKEY_URL[\s\S]*BOTBOT_MASTER_KEY/);
   });

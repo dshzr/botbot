@@ -150,7 +150,7 @@ beforeAll(async () => {
       beforeOutboundGate: async (id) => beforeOutboundGate?.(id),
     },
   };
-  pipeline = await startPipelineWorkers(deps, url, { prefix });
+  pipeline = await startPipelineWorkers(deps, url, { prefix, turnConcurrency: 4 });
   events = await subscribeEvents(valkey, (e) => void received.push(e), channel);
 });
 
@@ -696,5 +696,25 @@ describe("pipeline de mensagens", () => {
     await waitFor(() => deliveries.length >= 1, "passagem");
     await sleep(GROUPING_MS * 2);
     expect(deliveries.map((d) => d.text)).toEqual([DEFAULT_HANDOFF_MESSAGE]);
+  });
+
+  it("WORKER_TURN_CONCURRENCY=4: 10 turnos ao mesmo tempo, no máximo 4 rodando juntos", async () => {
+    const convs = await Promise.all(Array.from({ length: 10 }, () => setup()));
+    let active = 0;
+    let peak = 0;
+    let finished = 0;
+    onCall = async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await sleep(300);
+      active--;
+      finished++;
+    };
+    await Promise.all(convs.map((c) => c.send("oi, tudo bem?")));
+    await waitFor(() => finished >= 10, "10 turnos", 20_000);
+    expect(calls).toHaveLength(10);
+    expect(peak).toBeLessThanOrEqual(4);
+    // E de fato roda em paralelo (não um por vez).
+    expect(peak).toBe(4);
   });
 });

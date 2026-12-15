@@ -58,6 +58,13 @@ const EnvSchema = z
     CLAUDE_BIN: z.string().optional(),
     /** Só para testes e desenvolvimento: aponta um `codex` falso. */
     CODEX_BIN: z.string().optional(),
+    /** Turnos de conversa em paralelo neste worker (1 a 32); a trava mantém um por conversa. */
+    WORKER_TURN_CONCURRENCY: z.coerce
+      .number({ message: "use um número inteiro de 1 a 32" })
+      .int("use um número inteiro de 1 a 32")
+      .min(1, "use um número inteiro de 1 a 32")
+      .max(32, "use um número inteiro de 1 a 32")
+      .default(4),
     OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
     /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
     EMBEDDINGS_FAKE: z
