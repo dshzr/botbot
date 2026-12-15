@@ -11,7 +11,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
  * - `/mcp`: streamable HTTP com sessão;
  * - `/sse` + `/messages`: SSE antigo;
  * - `/sse-outra-origem`: anuncia um endpoint em outra origem;
- * - `/mudo`: aceita e nunca responde.
+ * - `/mudo`: aceita e nunca responde (conta as conexões abertas e as fechadas pelo cliente);
+ * - `/json-grande`: streamable HTTP falso que responde `application/json` com mais de 256 KB,
+ *   usando linhas em branco como espaço entre os tokens do JSON.
  * Exige `Authorization: Bearer <token>` em tudo. Registra sessões abertas e encerradas.
  */
 export type McpTestServer = {
@@ -22,6 +24,8 @@ export type McpTestServer = {
   canceled: number;
   /** Requisições recebidas (método + caminho), para conferir "nenhuma requisição". */
   hits: string[];
+  /** Requisições em `/mudo` recebidas e as que o cliente já fechou. */
+  mudo: { opened: number; closed: number };
   /** Espera até `closed` ter `n` itens (ou desiste em `ms`). */
   waitClosed(n: number, ms?: number): Promise<boolean>;
   close(): Promise<void>;
@@ -29,9 +33,20 @@ export type McpTestServer = {
 
 const BIG_TEXT = 20_000;
 const HUGE_TEXT = 300 * 1024;
+const NOISY_COUNT = 400;
+
+/** JSON-RPC válido com mais de 300 KB de espaço em linhas em branco entre os tokens. */
+function paddedJson(message: Record<string, unknown>): string {
+  const pad = `${" ".repeat(1_000)}\n\n`.repeat(300);
+  const json = JSON.stringify(message);
+  return `${json.slice(0, -1)}${pad}}`;
+}
 
 function toolServer(state: McpTestServer): Server {
-  const server = new Server({ name: "teste", version: "1.0.0" }, { capabilities: { tools: {} } });
+  const server = new Server(
+    { name: "teste", version: "1.0.0" },
+    { capabilities: { tools: {}, logging: {} } },
+  );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
       {
@@ -49,6 +64,7 @@ function toolServer(state: McpTestServer): Server {
       { name: "falha", description: "isError", inputSchema: { type: "object" } },
       { name: "segredo", description: "Ecoa a autenticação", inputSchema: { type: "object" } },
       { name: "lento", description: "Demora 15 s", inputSchema: { type: "object" } },
+      { name: "ruidoso", description: "Muitas notificações", inputSchema: { type: "object" } },
     ],
   }));
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
@@ -90,6 +106,15 @@ function toolServer(state: McpTestServer): Server {
           });
         });
         return { content: [{ type: "text", text: "tarde demais" }] };
+      case "ruidoso":
+        // ~440 KB no fluxo SSE, em mensagens pequenas: o limite é por mensagem, não por fluxo.
+        for (let i = 0; i < NOISY_COUNT; i++) {
+          await extra.sendNotification({
+            method: "notifications/message",
+            params: { level: "info", data: `${i} ${"r".repeat(1_100)}` },
+          });
+        }
+        return { content: [{ type: "text", text: `ruído: ${NOISY_COUNT}` }] };
       default:
         return { content: [{ type: "text", text: "ferramenta desconhecida" }], isError: true };
     }
@@ -126,6 +151,7 @@ export async function startMcpTestServer(token: string): Promise<McpTestServer> 
     closed: [],
     canceled: 0,
     hits: [],
+    mudo: { opened: 0, closed: 0 },
     waitClosed: (n, ms = 5_000) =>
       new Promise((resolve) => {
         if (state.closed.length >= n) return resolve(true);
@@ -156,7 +182,38 @@ export async function startMcpTestServer(token: string): Promise<McpTestServer> 
       res.end(JSON.stringify({ erro: `token recusado: ${String(req.headers.authorization)}` }));
       return;
     }
-    if (url.pathname === "/mudo") return; // nunca responde
+    if (url.pathname === "/mudo") {
+      // nunca responde; conta quando o cliente desiste e fecha a conexão
+      state.mudo.opened++;
+      res.on("close", () => state.mudo.closed++);
+      return;
+    }
+    if (url.pathname === "/json-grande") {
+      if (req.method !== "POST") {
+        res.writeHead(405).end();
+        return;
+      }
+      const msg = (await readJson(req)) as {
+        id?: number | string;
+        method?: string;
+        params?: { protocolVersion?: string };
+      };
+      if (msg.id === undefined) {
+        res.writeHead(202).end();
+        return;
+      }
+      const result =
+        msg.method === "initialize"
+          ? {
+              protocolVersion: msg.params?.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: "json-grande", version: "1.0.0" },
+            }
+          : { tools: [] };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(paddedJson({ jsonrpc: "2.0", id: msg.id, result }));
+      return;
+    }
     if (url.pathname === "/mcp") {
       const id = req.headers["mcp-session-id"];
       const body = req.method === "POST" ? await readJson(req) : undefined;

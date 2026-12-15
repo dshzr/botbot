@@ -110,7 +110,7 @@ export function buildMcpTool(def: McpToolDef, toolName: string, deps: McpToolDep
     const timer = setTimeout(() => ac.abort(new McpTimeout()), timeoutMs);
     let session: McpSession | null = null;
     try {
-      session = await untilAborted(deps.pool.acquire(def), ac.signal);
+      session = await deps.pool.acquire(def, ac.signal);
       session.state.inflight.add(ac);
       const res = await untilAborted(
         session.client.callTool({ name: toolName, arguments: args }, undefined, {

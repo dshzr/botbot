@@ -1,8 +1,10 @@
 /** Variável `{{nome}}` usada no modelo e ausente nos argumentos. */
 export class TemplateVariableError extends Error {
   override name = "TemplateVariableError";
-  constructor(readonly variable: string) {
+  readonly variable: string;
+  constructor(variable: string) {
     super(`variável ausente: ${variable}`);
+    this.variable = variable;
   }
 }
 
