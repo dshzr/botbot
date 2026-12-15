@@ -92,8 +92,11 @@ function testProvider(): AgentProvider {
           req.signal.addEventListener("abort", fail, { once: true });
         });
       }
-      const call = /#ferramenta:([A-Za-z0-9_-]+)/.exec(text);
-      if (call?.[1]) await req.tools.find((x) => x.name === call[1])?.execute({});
+      const call = /#ferramenta:([A-Za-z0-9_-]+)(?:\s+(\{.*?\}))?/s.exec(text);
+      if (call?.[1]) {
+        const input = call[2] ? JSON.parse(call[2]) : {};
+        await req.tools.find((x) => x.name === call[1])?.execute(input);
+      }
       const reply = text.includes("#naosei")
         ? UNKNOWN
         : text.includes("#NAOSEI")
@@ -455,6 +458,35 @@ describe("pipeline de mensagens", () => {
     await waitFor(() => deliveries.length === 2, "resposta e passagem");
     expect(deliveries[1]?.text).toBe(DEFAULT_HANDOFF_MESSAGE);
     expect((await s.conversations.get(r.conversationId))?.state).toBe("humano");
+  });
+
+  it("turno com ferramenta grava os passos saneados no agent_runs", async () => {
+    const { send, runs } = await setup();
+    const r = await send(
+      '#ferramenta:passar_para_humano {"motivo":"pediu","authorization":"Bearer segredo-do-passo-1","apiKey":"segredo-do-passo-2"} agora',
+    );
+    await waitFor(() => deliveries.length === 2, "resposta e passagem");
+    const [run] = await runs(r.conversationId);
+    expect(run?.steps).toHaveLength(1);
+    expect(run?.steps?.[0]).toMatchObject({
+      type: "tool_call",
+      name: "passar_para_humano",
+      error: null,
+      ms: expect.any(Number),
+    });
+    expect(run?.steps?.[0]?.input).toContain("pediu");
+    expect(JSON.stringify(run?.steps)).not.toContain("segredo-do-passo");
+  });
+
+  it("turno sem ferramenta grava lista vazia de passos", async () => {
+    const { send, runs } = await setup();
+    const r = await send("oi");
+    await waitFor(() => deliveries.length === 1, "resposta");
+    const rows = await waitFor(async () => {
+      const got = await runs(r.conversationId);
+      return got.length > 0 ? got : null;
+    }, "execução");
+    expect(rows[0]?.steps).toEqual([]);
   });
 
   it("falha na entrega: mensagem fica erro depois de 3 tentativas", async () => {

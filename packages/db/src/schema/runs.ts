@@ -2,6 +2,7 @@ import {
   type AnyPgColumn,
   index,
   integer,
+  jsonb,
   numeric,
   pgTable,
   text,
@@ -16,6 +17,21 @@ import { workspaces } from "./workspaces.ts";
 export const RUN_STATUSES = ["ok", "error", "fallback"] as const;
 
 export const RUN_BILLINGS = ["api", "subscription"] as const;
+
+/**
+ * Passo do turno como fica gravado (ruling R-AF): o passo do `runTurn` saneado. Entrada, saída e
+ * erro viram texto (JSON quando era objeto), sem segredo e cortados em 2000 caracteres
+ * (`…[cortado]`); no máximo 50 passos por execução.
+ */
+export type RunStep = {
+  type: "tool_call";
+  name: string;
+  input: string | null;
+  output: string | null;
+  error: string | null;
+  /** Duração em ms (inteiro). */
+  ms: number;
+};
 
 export const agentRuns = pgTable(
   "agent_runs",
@@ -44,6 +60,8 @@ export const agentRuns = pgTable(
     error: text("error"),
     /** Turno cancelado antes de responder (ex.: `conversa_com_humano`, `limite_por_hora`). */
     skippedReason: text("skipped_reason"),
+    /** Passos do turno (ferramentas). `null`: execução sem turno ou anterior a esta coluna. */
+    steps: jsonb("steps").$type<RunStep[]>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

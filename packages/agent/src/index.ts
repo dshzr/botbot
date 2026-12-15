@@ -66,6 +66,7 @@ export {
   scrubSecrets,
   TurnTimeoutError,
 } from "./turn/run-turn.ts";
+export { MAX_STEP_CHARS, MAX_STORED_STEPS, sanitizeSteps } from "./turn/steps.ts";
 export type {
   BotTool,
   ChatMessage,

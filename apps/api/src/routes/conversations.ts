@@ -264,7 +264,7 @@ export async function conversationRoutes(
     };
   });
 
-  /** Registro do turno do bot (sem passos: `agent_runs` não guarda as chamadas de ferramenta). */
+  /** Registro do turno do bot com os passos saneados (R-AF); execução antiga → `steps: null`. */
   app.get("/api/runs/:id", async (request, reply) => {
     const params = IdParams.safeParse(request.params);
     if (!params.success) return notFound(reply);
@@ -284,6 +284,7 @@ export async function conversationRoutes(
       durationMs: run.durationMs,
       error: run.error,
       skippedReason: run.skippedReason,
+      steps: run.steps ?? null,
       createdAt: run.createdAt,
     };
   });

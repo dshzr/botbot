@@ -156,6 +156,16 @@ describe("janela de teste", () => {
     // Passos vêm antes da resposta.
     const names = events.map((e) => e.event);
     expect(names.indexOf("step")).toBeLessThan(names.indexOf("reply"));
+    // O mesmo passo fica gravado no agent_runs (saneado, entrada e saída em texto).
+    const [run] = await runsOf(a.id);
+    expect(run?.steps).toHaveLength(1);
+    expect(run?.steps?.[0]).toMatchObject({
+      type: "tool_call",
+      name: "passar_para_humano",
+      error: null,
+      ms: expect.any(Number),
+    });
+    expect(typeof run?.steps?.[0]?.output).toBe("string");
   });
 
   it("override de provedor/modelo funciona sem modelo na config", async () => {

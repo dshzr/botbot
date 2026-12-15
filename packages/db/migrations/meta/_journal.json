@@ -43,6 +43,13 @@
       "when": 1797293425762,
       "tag": "0005_thick_anita_blake",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797300776417,
+      "tag": "0006_salty_black_knight",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,7 @@ import {
   redactSecret,
   runTurn,
   sanitizeError,
+  sanitizeSteps,
   type TurnResult,
 } from "@botbot/agent";
 import {
@@ -217,6 +218,8 @@ async function recordRun(
     status?: "ok" | "error" | "fallback";
     error?: string | null;
     skippedReason?: string | null;
+    /** Segredos dos provedores do turno: nunca entram nos passos gravados. */
+    secrets?: readonly (string | null)[];
   },
 ) {
   const { result } = run;
@@ -237,6 +240,7 @@ async function recordRun(
     status: run.status ?? result?.status ?? "ok",
     error: run.error ?? null,
     skippedReason: run.skippedReason ?? null,
+    steps: result ? sanitizeSteps(result.steps, run.secrets ?? []) : null,
   });
 }
 
@@ -472,7 +476,13 @@ export async function conversationTurn(
   }
   const durationMs = Math.round(performance.now() - started);
   const producer = (result?.usedFallback && fallback ? fallback.row : principal.row).kind;
-  const runBase = { providerKind: producer, model: config.model.model, result, durationMs };
+  const runBase = {
+    providerKind: producer,
+    model: config.model.model,
+    result,
+    durationMs,
+    secrets,
+  };
 
   await markNotConnected(ctx, result, principal, fallback);
 

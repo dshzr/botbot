@@ -8,6 +8,7 @@ import {
   redactSecret,
   runTurn,
   sanitizeError,
+  sanitizeSteps,
   type TurnResult,
 } from "@botbot/agent";
 import { type AttendantConfig, decryptSecret, type MasterKeys } from "@botbot/core";
@@ -281,6 +282,7 @@ export async function playgroundRoutes(
         durationMs,
         status: result?.status ?? "error",
         error: result?.error != null ? redact(result.error) : failure,
+        steps: result ? sanitizeSteps(result.steps, secrets) : null,
       });
     } catch (err) {
       request.log.error({ err }, "failed to record playground run");

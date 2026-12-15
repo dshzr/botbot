@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ingestInbound } from "@botbot/channels";
-import { scoped } from "@botbot/db";
+import { type RunStep, scoped } from "@botbot/db";
 import { makeWorkspace } from "@botbot/db/testing";
 import type { InjectOptions } from "fastify";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -61,7 +61,12 @@ const pendingTurn = async (conversationId: string) => {
 };
 
 /** Execução do bot gravada direto (atendente e versão próprios do workspace). */
-async function makeRun(sc: ReturnType<typeof scoped>, conversationId: string, model = "m") {
+async function makeRun(
+  sc: ReturnType<typeof scoped>,
+  conversationId: string,
+  model = "m",
+  steps?: RunStep[],
+) {
   const attendant = await sc.attendants.insert({ name: "Robô" });
   const version = await sc.attendantVersions.insert({
     attendantId: attendant.id,
@@ -83,6 +88,7 @@ async function makeRun(sc: ReturnType<typeof scoped>, conversationId: string, mo
     status: "ok",
     error: null,
     skippedReason: null,
+    ...(steps ? { steps } : {}),
   });
 }
 
@@ -364,7 +370,26 @@ describe("passos do bot", () => {
       durationMs: 56,
       error: null,
       skippedReason: null,
+      steps: null,
     });
+  });
+
+  it("GET /api/runs/:id devolve os passos gravados", async () => {
+    const r = await incoming("oi");
+    const steps: RunStep[] = [
+      {
+        type: "tool_call",
+        name: "buscar_faq",
+        input: '{"pergunta":"horário"}',
+        output: '{"resposta":"9h"}',
+        error: null,
+        ms: 15,
+      },
+    ];
+    const run = await makeRun(sc(), r.conversationId, "modelo-y", steps);
+    const res = await req({ method: "GET", url: `/api/runs/${run.id}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().steps).toEqual(steps);
   });
 });
 
