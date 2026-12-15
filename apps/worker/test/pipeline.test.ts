@@ -811,6 +811,9 @@ describe("pipeline de mensagens", () => {
     expect(peak).toBeLessThanOrEqual(4);
     // E de fato roda em paralelo (não um por vez).
     expect(peak).toBe(4);
+    // As respostas saem pela fila de saída depois do turno: espere todas para não vazarem
+    // para o próximo teste (que conta as entregas).
+    await waitFor(() => deliveries.length >= 10, "10 entregas", 20_000);
   });
 });
 
