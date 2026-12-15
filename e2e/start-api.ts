@@ -63,6 +63,8 @@ Object.assign(process.env, {
   AGENT_SUBSCRIPTIONS_FAKE: "1",
   LOGIN_RATE_LIMIT: "50",
   LOG_LEVEL: "warn",
+  // Ferramentas de conector no E2E chamam o servidor HTTP local do teste (só com NODE_ENV=test).
+  CONNECTOR_TEST_ALLOW_ADDRESSES: "127.0.0.1",
 });
 // Sem token de setup no E2E: a tela /configurar não pede o campo.
 delete process.env.SETUP_TOKEN;

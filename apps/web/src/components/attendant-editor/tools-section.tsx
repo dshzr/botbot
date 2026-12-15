@@ -1,12 +1,50 @@
 "use client";
 
 import { BookOpenText, CircleCheck, Plug, UserRound } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { ToolPicker } from "@/components/connectors/tool-picker";
 import { EmptyState } from "@/components/empty-state";
+import { buttonVariants } from "@/components/ui/button";
+import { apiFetch, errorMessage } from "@/lib/api";
+import { type ConnectorToolOption, groupConnectorTools } from "@/lib/connectors";
 import { fieldId, ListGroup, SectionHeader, type SectionProps, ToggleRow } from "./shared";
 
-/** Ferramentas: as nativas do Botbot (campos reais) e, depois, os conectores do workspace. */
-export function ToolsSection({ draft, update }: SectionProps) {
+/**
+ * Ferramentas: as nativas do Botbot e as dos conectores do workspace
+ * (`config.tools.connectorToolIds`).
+ */
+export function ToolsSection({ draft, update, errors }: SectionProps) {
   const { builtin } = draft.config.tools;
+  const selected = draft.config.tools.connectorToolIds;
+  const [tools, setTools] = useState<ConnectorToolOption[] | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    apiFetch<{ tools: ConnectorToolOption[] }>("/api/connectors/tools")
+      .then((res) => alive && setTools(res.tools))
+      .catch(
+        (err) => alive && setFailure(errorMessage(err, "Não consegui carregar os conectores.")),
+      );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  function toggle(id: string, on: boolean) {
+    update((d) => {
+      const rest = d.config.tools.connectorToolIds.filter((x) => x !== id);
+      d.config.tools.connectorToolIds = on ? [...rest, id] : rest;
+    }, "tools.connectorToolIds");
+  }
+
+  const manage = (
+    <Link href="/conectores" className={buttonVariants({ variant: "secondary" })}>
+      Abrir Conectores
+    </Link>
+  );
+  const error = errors["tools.connectorToolIds"];
   return (
     <>
       <SectionHeader title="Ferramentas">
@@ -54,10 +92,45 @@ export function ToolsSection({ draft, update }: SectionProps) {
 
         <section className="space-y-2">
           <h3 className="section-label">Conectores</h3>
-          <EmptyState icon={Plug} title="Nenhum conector para escolher">
-            Ferramentas HTTP e servidores MCP cadastrados em Conectores aparecem aqui, para você
-            escolher quais este atendente usa. Chega numa próxima etapa.
-          </EmptyState>
+          {failure ? (
+            <p role="alert" className="text-footnote text-destructive">
+              {failure}
+            </p>
+          ) : tools === null ? (
+            <p className="text-footnote text-muted-foreground">Carregando conectores…</p>
+          ) : tools.length === 0 ? (
+            <EmptyState icon={Plug} title="Nenhum conector para escolher" action={manage}>
+              Cadastre uma ferramenta HTTP ou um servidor MCP em Conectores e volte aqui para
+              escolher quais este atendente usa.
+            </EmptyState>
+          ) : (
+            <div id={fieldId("tools.connectorToolIds")} tabIndex={-1} className="space-y-3">
+              <ToolPicker
+                idPrefix="atendente-ferramenta"
+                groups={groupConnectorTools(tools).map((g) => ({
+                  label: g.label,
+                  items: g.items.map((t) => ({
+                    key: t.id,
+                    title: t.name,
+                    description: t.description,
+                    badge: t.enabled ? undefined : "Desligada",
+                    disabled: !t.enabled && !selected.includes(t.id),
+                  })),
+                }))}
+                selected={selected}
+                onToggle={toggle}
+              />
+              {error ? (
+                <p role="alert" className="text-footnote text-destructive">
+                  {error}
+                </p>
+              ) : (
+                <p className="text-footnote text-muted-foreground">
+                  O atendente só chama as marcadas. Ferramenta desligada no conector não é usada.
+                </p>
+              )}
+            </div>
+          )}
         </section>
       </div>
     </>
