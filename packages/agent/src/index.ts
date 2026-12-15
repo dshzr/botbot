@@ -1,4 +1,3 @@
-export { type CostBilling, type CostUsage, costUsd } from "./cost.ts";
 export {
   buildConnectorTools,
   type ConnectorToolsDeps,
@@ -54,6 +53,7 @@ export {
   type McpToolSuccess,
   type McpTransportKind,
 } from "./connectors/types.ts";
+export { type CostBilling, type CostUsage, costUsd } from "./cost.ts";
 export {
   bundledClaudeBin,
   type ClaudeCli,
