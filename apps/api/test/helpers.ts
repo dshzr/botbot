@@ -81,6 +81,7 @@ export function useTestServer(
       | "pipeline"
       | "connectorFetch"
       | "whatsapp"
+      | "copilot"
     >
   > = {},
 ) {

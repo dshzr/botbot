@@ -49,3 +49,8 @@ export type CopilotTool<S extends z.ZodTypeAny = z.ZodTypeAny> = {
   describeEffect?: (args: z.output<S>) => string;
   run(ctx: CopilotToolCtx, args: z.output<S>): Promise<CopilotToolResult>;
 };
+
+/** Infere o tipo de `args` a partir do `inputSchema` e devolve a ferramenta para o catálogo. */
+export function defineCopilotTool<S extends z.ZodTypeAny>(tool: CopilotTool<S>): CopilotTool {
+  return tool as unknown as CopilotTool;
+}

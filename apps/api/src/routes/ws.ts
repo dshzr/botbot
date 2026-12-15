@@ -53,9 +53,9 @@ export const wsRoutes: FastifyPluginAsync<WsRoutesOptions> = async (app, opts) =
       },
     },
     async (socket, request) => {
-      const { workspaceId } = request.ctx;
+      const { workspaceId, role } = request.ctx;
       try {
-        await hub.addPanel(socket, workspaceId);
+        await hub.addPanel(socket, workspaceId, role);
       } catch (err) {
         request.log.warn(
           { errorType: err instanceof Error ? err.name : typeof err },

@@ -42,8 +42,13 @@ export type HubStats = {
 };
 
 export type Hub = {
-  /** Socket do painel: recebe todos os eventos do workspace. Resolve depois da inscrição ativa. */
-  addPanel(socket: WebSocket, workspaceId: string): Promise<boolean>;
+  /**
+   * Socket do painel: recebe todos os eventos do workspace. Resolve depois da inscrição ativa.
+   * `role` decide quem recebe os quadros só do dono (Copiloto).
+   */
+  addPanel(socket: WebSocket, workspaceId: string, role?: string): Promise<boolean>;
+  /** Quadro só para os sockets do painel do dono deste workspace (Copiloto; fora do Valkey). */
+  toOwners(workspaceId: string, frame: { type: string; payload: unknown }): void;
   /** Visitante autenticado; `false` quando passou do limite por visitante. */
   addVisitor(socket: WebSocket, who: VisitorIdentity): Promise<"ok" | "limit" | "closed">;
   /** Já há sockets públicos demais deste IP? (checado antes do upgrade) */
@@ -58,7 +63,7 @@ export type Hub = {
 const OWNER_CACHE_MAX = 5000;
 
 type Client =
-  | { kind: "panel"; socket: WebSocket; alive: boolean; workspaceId: string }
+  | { kind: "panel"; socket: WebSocket; alive: boolean; workspaceId: string; role: string | null }
   | ({ kind: "visitor"; socket: WebSocket; alive: boolean } & VisitorIdentity);
 
 /** Mensagem do evento no formato do banco (publicada pelo worker), validada só no que importa. */
@@ -247,10 +252,10 @@ export function createHub(opts: HubOptions): Hub {
   const isOpen = (socket: WebSocket) => !closed && socket.readyState === socket.OPEN;
 
   return {
-    async addPanel(socket, workspaceId) {
+    async addPanel(socket, workspaceId, role) {
       await ensureSubscribed();
       if (!isOpen(socket)) return false;
-      track({ kind: "panel", socket, alive: true, workspaceId });
+      track({ kind: "panel", socket, alive: true, workspaceId, role: role ?? null });
       sendJson(socket, { type: "ready" });
       return true;
     },
@@ -268,6 +273,14 @@ export function createHub(opts: HubOptions): Hub {
       track({ kind: "visitor", socket, alive: true, ...who });
       sendJson(socket, { type: "ready" });
       return "ok";
+    },
+
+    toOwners(workspaceId, frame) {
+      for (const c of clients) {
+        if (c.kind === "panel" && c.workspaceId === workspaceId && c.role === "owner") {
+          sendJson(c.socket, { type: frame.type, workspaceId, payload: frame.payload });
+        }
+      }
     },
 
     ipFull: (ip) => (perIp.get(ip) ?? 0) >= maxPerIp,
