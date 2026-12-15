@@ -10,6 +10,7 @@ import {
   claudeProcessEnv,
   codexCli,
   codexProcessEnv,
+  resolveCliBin,
   subscriptionDirs,
 } from "@botbot/agent";
 import type { SubscriptionKind as ProviderSubscriptionKind } from "@botbot/db";
@@ -226,10 +227,13 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
   const statusCache = new Map<string, { at: number; value: Promise<SubscriptionStatus> }>();
 
   const keyOf = (workspaceId: string, kind: SubscriptionParam) => `${workspaceId}:${kind}`;
+  // Explícito (testes) > versão ativa do painel > fixada; resolvido a cada uso (P7-12).
+  const claudeBinNow = () => resolveCliBin(opts.claudeBin, opts.dataDir, "claude");
+  const codexBinNow = () => resolveCliBin(opts.codexBin, opts.dataDir, "codex");
   const binOf = (kind: SubscriptionParam) =>
     kind === "claude"
-      ? (opts.claudeBin ?? bundledClaudeBin())
-      : (opts.codexBin ?? bundledCodexBin());
+      ? (claudeBinNow() ?? bundledClaudeBin())
+      : (codexBinNow() ?? bundledCodexBin());
   const credDir = (workspaceId: string, kind: SubscriptionParam) => {
     const dirs = subscriptionDirs(opts.dataDir, workspaceId);
     return kind === "claude" ? dirs.claude : dirs.codex;
@@ -375,11 +379,11 @@ export function createSubscriptionManager(opts: SubscriptionManagerOptions) {
     const [auth, version] =
       kind === "claude"
         ? await (() => {
-            const cli = claudeCli({ bin: opts.claudeBin, configDir: dir, tmpRoot });
+            const cli = claudeCli({ bin: claudeBinNow(), configDir: dir, tmpRoot });
             return Promise.allSettled([cli.authStatus(), cli.version()]);
           })()
         : await (() => {
-            const cli = codexCli({ bin: opts.codexBin, codexHome: dir, tmpRoot });
+            const cli = codexCli({ bin: codexBinNow(), codexHome: dir, tmpRoot });
             return Promise.allSettled([
               cli.loginStatus().then((s) => ({ loggedIn: s.loggedIn, account: null })),
               cli.version(),

@@ -66,6 +66,13 @@ const EnvSchema = z
     CLAUDE_BIN: z.string().optional(),
     /** Só para testes e desenvolvimento: aponta um `codex` falso. Padrão: o do `@openai/codex` fixado. */
     CODEX_BIN: z.string().optional(),
+    /** Registro de onde o painel baixa as versões novas dos CLIs (os testes usam um falso local). */
+    NPM_REGISTRY_URL: z
+      .url()
+      .refine((u) => /^https?:\/\//.test(u), "use uma URL http(s)")
+      .default("https://registry.npmjs.org"),
+    /** Executável do npm usado na atualização dos CLIs (padrão: o do PATH). */
+    NPM_BIN: z.string().min(1).default("npm"),
     OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
     /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
     EMBEDDINGS_FAKE: z
