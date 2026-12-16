@@ -10,3 +10,4 @@ next-env.d.ts
 *.tsbuildinfo
 .claude/
 .data/
+apps/site/out
