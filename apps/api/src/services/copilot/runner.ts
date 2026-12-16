@@ -98,6 +98,34 @@ const FAILURE_TEXT: Record<string, string> = {
 
 type Running = { controller: AbortController; workspaceId: string };
 
+/**
+ * P8-16: pendência que o dono acabou de responder. No turno que retoma, a mesma chamada
+ * (mesma ferramenta e mesmos argumentos) não abre outra pendência: devolve o desfecho.
+ */
+type Resolved = {
+  kind: "confirmacao" | "pergunta" | "segredo";
+  key: string;
+  outcome: string;
+};
+
+/** JSON com chaves em ordem: compara argumentos sem depender da ordem dos campos. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+const pendingKey = {
+  confirmacao: (tool: string, args: unknown) => `confirmacao:${tool}:${canonical(args)}`,
+  pergunta: (pergunta: string) => `pergunta:${pergunta.trim()}`,
+  segredo: (connectorId: string, nome: string) => `segredo:${connectorId}:${nome}`,
+};
+
 const DEACTIVATED_RESULT = {
   erro: "copiloto_desativado",
   status: 401,
@@ -178,15 +206,27 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
     threadId: string,
     messageId: string,
     onDeactivated: () => void,
+    onPause: (note: string) => void,
+    resolved?: Resolved,
   ): CopilotRuntimeTool[] {
     const { workspaceId } = owner.ctx;
     const repo = scoped(db, workspaceId).copilot;
+    /** A mesma chamada da pendência já respondida → o desfecho, sem reabrir (P8-16). */
+    const alreadyAnswered = (key: string) =>
+      resolved && resolved.key === key
+        ? {
+            status: "ja_respondida",
+            mensagem: `o dono já respondeu a esta chamada; não repita. Desfecho: ${resolved.outcome}`,
+          }
+        : null;
     const pend = async (
       kind: "confirmacao" | "pergunta" | "segredo",
       payload: Record<string, unknown>,
+      note: string,
       tool?: string,
       args?: unknown,
     ) => {
+      onPause(note);
       const p = await repo.pending.add({
         threadId,
         messageId,
@@ -205,8 +245,16 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
       execute: async (input, io) => {
         if (t.risk === "confirmar") {
           // P8-3: cria a pendência e pausa ANTES de chamar `run`.
+          const again = alreadyAnswered(pendingKey.confirmacao(t.name, input));
+          if (again) return again;
           const efeito = cut(t.describeEffect?.(input as never) ?? t.description, 300);
-          await pend("confirmacao", { tool: t.name, titulo: efeito }, t.name, input);
+          await pend(
+            "confirmacao",
+            { tool: t.name, titulo: efeito },
+            `Pedi a confirmação do dono para "${efeito}" (ferramenta ${t.name}) e pausei o turno.`,
+            t.name,
+            input,
+          );
           io.pause();
           return {
             status: "aguardando_confirmacao",
@@ -227,7 +275,13 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
       }),
       execute: async (input, io) => {
         const { pergunta, opcoes } = input as { pergunta: string; opcoes?: string[] };
-        await pend("pergunta", { pergunta, ...(opcoes?.length ? { opcoes } : {}) });
+        const again = alreadyAnswered(pendingKey.pergunta(pergunta));
+        if (again) return again;
+        await pend(
+          "pergunta",
+          { pergunta, ...(opcoes?.length ? { opcoes } : {}) },
+          `Perguntei ao dono: "${cut(pergunta, 300)}" e pausei o turno.`,
+        );
         io.pause();
         return { status: "aguardando_resposta", mensagem: "pergunta mostrada ao dono" };
       },
@@ -250,7 +304,13 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
         };
         const connector = await scoped(db, workspaceId).connectors.get(connectorId);
         if (!connector) return { erro: "conector_nao_encontrado", mensagem: "conector não existe" };
-        await pend("segredo", { connectorId, nome, rotulo, conector: connector.name });
+        const again = alreadyAnswered(pendingKey.segredo(connectorId, nome));
+        if (again) return again;
+        await pend(
+          "segredo",
+          { connectorId, nome, rotulo, conector: connector.name },
+          `Pedi ao dono para preencher o segredo ${nome} do conector "${connector.name}" e pausei o turno.`,
+        );
         io.pause();
         return { status: "aguardando_segredo", mensagem: "o dono vai preencher no painel" };
       },
@@ -287,6 +347,7 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
     model: string,
     controller: AbortController,
     before?: (toolCtx: CopilotToolCtx, messageId: string) => Promise<void>,
+    resolved?: Resolved,
   ) {
     const { workspaceId } = owner.ctx;
     const repo = scoped(db, workspaceId).copilot;
@@ -295,6 +356,10 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
     let status = "error";
     let toolCalls = 0;
     let deactivated = false;
+    let pauseNote = "";
+    const onPause = (note: string) => {
+      pauseNote = note;
+    };
     const onDeactivated = () => {
       deactivated = true;
       controller.abort(DEACTIVATED_REASON);
@@ -312,7 +377,15 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
           timezone: owner.identity.workspace.timezone,
         }),
         history: await history(workspaceId, threadId, reply.id),
-        tools: runtimeTools(owner, injector.ctx, threadId, reply.id, onDeactivated),
+        tools: runtimeTools(
+          owner,
+          injector.ctx,
+          threadId,
+          reply.id,
+          onDeactivated,
+          onPause,
+          resolved,
+        ),
         signal: controller.signal,
         ...(deps.maxToolCalls !== undefined ? { maxToolCalls: deps.maxToolCalls } : {}),
         ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
@@ -325,7 +398,9 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
       const notConnected = result.notConnected
         ? "A assinatura do provedor não está conectada. Conecte em Provedores e tente de novo."
         : null;
-      const text = [redact(result.text), notConnected ?? failure ?? ""]
+      // P8-16: a mensagem pausada nunca fica vazia; registra a chamada que abriu a pendência.
+      const paused = result.status === "paused" && !deactivated ? pauseNote : "";
+      const text = [redact(result.text), paused, notConnected ?? failure ?? ""]
         .filter((s) => s.trim())
         .join("\n\n");
       await repo.messages.setText(reply.id, text);
@@ -435,6 +510,22 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
         );
         if (!closed) return "closed";
 
+        const key =
+          pending.kind === "confirmacao"
+            ? pendingKey.confirmacao(String(pending.tool), pending.args ?? {})
+            : pending.kind === "pergunta"
+              ? pendingKey.pergunta(String(payload.pergunta ?? ""))
+              : pendingKey.segredo(String(payload.connectorId), String(payload.nome));
+        const outcome =
+          req.kind === "confirmar"
+            ? "o dono confirmou e a ação já rodou; veja a nota de sistema com o resultado"
+            : req.kind === "cancelar"
+              ? "o dono cancelou; nada foi feito"
+              : req.kind === "resposta"
+                ? "o dono respondeu; a resposta está na mensagem dele"
+                : "o dono preencheu o segredo";
+        const resolved: Resolved = { kind: pending.kind, key, outcome };
+
         let before: ((toolCtx: CopilotToolCtx, messageId: string) => Promise<void>) | undefined;
         if (req.kind === "confirmar") {
           const tool = pending.tool ? byName.get(pending.tool) : undefined;
@@ -470,7 +561,7 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
           });
         }
         started = true;
-        void execute(owner, threadId, built, thread.model, controller, before);
+        void execute(owner, threadId, built, thread.model, controller, before, resolved);
         return "ok";
       } finally {
         if (!started) running.delete(threadId);
