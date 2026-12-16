@@ -379,6 +379,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     env,
     createProvider: makeProvider,
     sessions: internalSessions,
+    ...(deps.connectorFetch ? { webFetch: deps.connectorFetch } : {}),
     catalog: cp.catalog ?? copilotCatalog,
     emit: (workspaceId, frame) => hub.toOwners(workspaceId, frame),
     access: cp.access ?? dbCopilotAccess(db),
@@ -400,6 +401,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.register(mcpRoutes, {
     db,
     sessions: internalSessions,
+    ...(deps.connectorFetch ? { webFetch: deps.connectorFetch } : {}),
     ...(deps.mcpRateLimitPerMin !== undefined ? { rateLimitPerMin: deps.mcpRateLimitPerMin } : {}),
   });
 

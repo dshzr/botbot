@@ -29,6 +29,11 @@ export type CopilotToolCtx = {
   workspaceId: string;
   /** Fio do Copiloto; `null` quando a chamada vem do MCP externo. */
   threadId: string | null;
+  /**
+   * Fetch para a internet (P9-1, `ler_site`): sempre o fetch protegido (sem IP privado nem
+   * metadados). Ausente → a ferramenta usa o estrito padrão. Só os testes liberam endereços locais.
+   */
+  webFetch?: typeof fetch;
 };
 
 export type CopilotToolOk = { ok: true; summary: string; link?: string; data?: unknown };
