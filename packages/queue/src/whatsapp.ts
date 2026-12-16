@@ -1,7 +1,7 @@
 import type { Redis } from "ioredis";
 import { z } from "zod";
 
-/** Canal pub/sub dos comandos para o serviço `whatsapp`; o prefixo só muda em testes. */
+/** Canal pub/sub dos comandos para o serviço `whatsapp`; os serviços sempre passam o prefixo de ambiente (`valkeyEnvPrefix`). */
 export const DEFAULT_WHATSAPP_COMMANDS_CHANNEL = "whatsapp:commands";
 export const whatsappCommandsChannel = (prefix?: string) =>
   prefix ? `${prefix}:whatsapp:commands` : DEFAULT_WHATSAPP_COMMANDS_CHANNEL;

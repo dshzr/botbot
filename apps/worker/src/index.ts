@@ -16,6 +16,7 @@ import {
   createValkey,
   eventsChannel,
   scheduleDailyBackup,
+  valkeyEnvPrefix,
 } from "@botbot/queue";
 import { connectorFetchFor, loadEnv } from "./env.ts";
 import { startBackupWorker } from "./jobs/backup.ts";
@@ -39,13 +40,21 @@ const keys = loadMasterKeys(process.env);
 const queue = createKnowledgeQueue(env.VALKEY_URL);
 const pipelineQueues = createPipelineQueues(env.VALKEY_URL);
 const valkey = createValkey(env.VALKEY_URL);
+// Prefixo de ambiente dos canais pub/sub: o pub/sub do Valkey ignora o número do banco.
+const channelPrefix = valkeyEnvPrefix(env.VALKEY_URL, env.VALKEY_CHANNEL_PREFIX);
 valkey.on("error", (err) => log.error({ errorType: err.name }, "erro na conexão do Valkey"));
 
 // Widget e página pública: a resposta chega ao visitante pelo WebSocket (evento da mensagem).
 registerChannel(webChatChannel("widget"));
 registerChannel(webChatChannel("pagina_publica"));
 // WhatsApp: o worker planeja e conta o limite; quem envia é o serviço `whatsapp` (pelo Valkey).
-const whatsapp = whatsappChannel({ db, valkey, eventsChannel: eventsChannel(), log });
+const whatsapp = whatsappChannel({
+  db,
+  valkey,
+  eventsChannel: eventsChannel(channelPrefix),
+  prefix: channelPrefix,
+  log,
+});
 registerChannel(whatsapp);
 
 const worker = startWorker(
@@ -84,7 +93,7 @@ const pipeline = await startPipelineWorkers(
       ...(env.CLAUDE_BIN ? { claudeBin: env.CLAUDE_BIN } : {}),
       ...(env.CODEX_BIN ? { codexBin: env.CODEX_BIN } : {}),
     },
-    eventsChannel: eventsChannel(),
+    eventsChannel: eventsChannel(channelPrefix),
     lockPrefix: LOCK_PREFIX,
     timing: DEFAULT_TIMING,
     aborts: createTurnAborts(),

@@ -22,7 +22,29 @@ export type BotbotEvent = {
   payload: Record<string, unknown>;
 };
 
-/** Canal pub/sub dos eventos; o prefixo só muda em testes. */
+/** Letras, números, `_`, `.`, `-` e `:` no meio; sem espaço nem curinga do PSUBSCRIBE. */
+export const VALKEY_PREFIX_RE = /^[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)*$/;
+
+/**
+ * Prefixo de ambiente dos canais pub/sub (e das chaves do WhatsApp). O pub/sub do Valkey é
+ * global, não respeita o número do banco: sem prefixo, duas pilhas no mesmo servidor (dev, E2E,
+ * pilha do QR) recebem os eventos uma da outra. Padrão: `db<N>` a partir do banco da
+ * `VALKEY_URL` (`redis://host:6390/12` → `db12`, sem banco → `db0`); `override` vem de
+ * `VALKEY_CHANNEL_PREFIX`. Os canais ficam `db12:events`, `db12:whatsapp:commands` etc.
+ */
+export function valkeyEnvPrefix(valkeyUrl: string, override?: string): string {
+  const custom = override?.trim().replace(/:+$/, "");
+  if (custom) {
+    if (!VALKEY_PREFIX_RE.test(custom)) throw new Error("VALKEY_CHANNEL_PREFIX inválido");
+    return custom;
+  }
+  const path = new URL(valkeyUrl).pathname.slice(1);
+  const db = path === "" ? 0 : Number(path);
+  if (!Number.isInteger(db) || db < 0) throw new Error("VALKEY_URL com número de banco inválido");
+  return `db${db}`;
+}
+
+/** Canal pub/sub dos eventos; os serviços sempre passam o prefixo de ambiente. */
 export const DEFAULT_EVENTS_CHANNEL = "botbot:events";
 export const eventsChannel = (prefix?: string) =>
   prefix ? `${prefix}:events` : DEFAULT_EVENTS_CHANNEL;

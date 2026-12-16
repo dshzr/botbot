@@ -8,6 +8,7 @@ import {
   eventsChannel,
   subscribeWhatsappCommands,
   subscribeWhatsappSends,
+  valkeyEnvPrefix,
   whatsappCommandsChannel,
   whatsappSendChannel,
   whatsappTestChannel,
@@ -30,6 +31,8 @@ const log = createLogger(env);
 const db = createDb(env.DATABASE_URL);
 const keys = loadMasterKeys(process.env);
 const valkey = createValkey(env.VALKEY_URL);
+// Prefixo de ambiente dos canais pub/sub: o pub/sub do Valkey ignora o número do banco.
+const channelPrefix = valkeyEnvPrefix(env.VALKEY_URL, env.VALKEY_CHANNEL_PREFIX);
 valkey.on("error", (err) => log.error({ errorType: err.name }, "erro na conexão do Valkey"));
 
 const queues = createPipelineQueues(env.VALKEY_URL);
@@ -41,7 +44,7 @@ const inbound: InboundDeps = {
   db,
   keys,
   valkey,
-  eventsChannel: eventsChannel(),
+  eventsChannel: eventsChannel(channelPrefix),
   log,
   now: () => new Date(),
   queues,
@@ -54,7 +57,7 @@ const manager = new SessionManager({
   db,
   keys,
   valkey,
-  eventsChannel: eventsChannel(),
+  eventsChannel: eventsChannel(channelPrefix),
   createSocket: harness?.createSocket ?? createBaileysSocket,
   log,
   onSocket: {
@@ -68,19 +71,28 @@ const commands = await subscribeWhatsappCommands(
   async (command) => {
     await handleCommand({ db, manager, log }, command);
   },
-  whatsappCommandsChannel(),
+  whatsappCommandsChannel(channelPrefix),
   (err) =>
     log.error({ errorType: err instanceof Error ? err.name : typeof err }, "erro num comando"),
 );
 // Respostas a enviar (o worker planeja; aqui sai com "digitando" e pausas).
-const sender = createOutboundSender({ db, valkey, files, log, sessions: manager });
+const sender = createOutboundSender({
+  db,
+  valkey,
+  files,
+  log,
+  sessions: manager,
+  prefix: channelPrefix,
+});
 const sends = await subscribeWhatsappSends(
   valkey,
   (request) => sender.handle(request),
-  whatsappSendChannel(),
+  whatsappSendChannel(channelPrefix),
   (err) => log.error({ errorType: err instanceof Error ? err.name : typeof err }, "erro num envio"),
 );
-const harnessSub = harness ? await harness.subscribe(valkey, whatsappTestChannel()) : null;
+const harnessSub = harness
+  ? await harness.subscribe(valkey, whatsappTestChannel(channelPrefix))
+  : null;
 const resumed = await resumeSessions({ db, manager, log });
 log.info({ resumed }, "serviço do whatsapp no ar");
 

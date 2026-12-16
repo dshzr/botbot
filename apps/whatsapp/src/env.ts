@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { VALKEY_PREFIX_RE } from "@botbot/queue";
 import { z } from "zod";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -10,6 +11,15 @@ const EnvSchema = z
     LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
     DATABASE_URL: z.url(),
     VALKEY_URL: z.string().min(1, "VALKEY_URL ausente"),
+    /**
+     * Prefixo dos canais pub/sub (o pub/sub do Valkey ignora o banco). Sem ele: `db<N>` pelo banco
+     * da `VALKEY_URL` (ver `valkeyEnvPrefix`). O `:` final é opcional.
+     */
+    VALKEY_CHANNEL_PREFIX: z
+      .string()
+      .transform((v) => v.trim().replace(/:+$/, ""))
+      .pipe(z.string().regex(VALKEY_PREFIX_RE, "use letras, números, _ . - e : (sem espaço nem *)"))
+      .optional(),
     BOTBOT_MASTER_KEY: z.string().min(1, "BOTBOT_MASTER_KEY ausente"),
     /** Pasta dos anexos recebidos (a mesma da API); relativo vale a partir da raiz do repositório. */
     FILES_DIR: z

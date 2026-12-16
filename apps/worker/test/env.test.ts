@@ -9,6 +9,17 @@ const base = {
 };
 
 describe("env do worker", () => {
+  it("VALKEY_CHANNEL_PREFIX: opcional, tira o `:` final e recusa espaço ou curinga", () => {
+    expect(loadEnv(base).VALKEY_CHANNEL_PREFIX).toBeUndefined();
+    expect(loadEnv({ ...base, VALKEY_CHANNEL_PREFIX: "qr:" }).VALKEY_CHANNEL_PREFIX).toBe("qr");
+    expect(() => loadEnv({ ...base, VALKEY_CHANNEL_PREFIX: "a b" })).toThrow(
+      /VALKEY_CHANNEL_PREFIX/,
+    );
+    expect(() => loadEnv({ ...base, VALKEY_CHANNEL_PREFIX: "db*" })).toThrow(
+      /VALKEY_CHANNEL_PREFIX/,
+    );
+  });
+
   it("recusa EMBEDDINGS_FAKE fora de NODE_ENV=test", () => {
     expect(() => loadEnv({ ...base, NODE_ENV: "development", EMBEDDINGS_FAKE: "1" })).toThrow(
       /EMBEDDINGS_FAKE/,

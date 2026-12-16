@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGuardedFetch } from "@botbot/agent";
 import { missingS3Vars } from "@botbot/files";
+import { VALKEY_PREFIX_RE } from "@botbot/queue";
 import { z } from "zod";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -47,6 +48,15 @@ const EnvSchema = z
     /** Tentativas de login por IP por minuto. */
     LOGIN_RATE_LIMIT: z.coerce.number().int().positive().default(5),
     VALKEY_URL: z.string().min(1, "VALKEY_URL ausente"),
+    /**
+     * Prefixo dos canais pub/sub (o pub/sub do Valkey ignora o banco). Sem ele: `db<N>` pelo banco
+     * da `VALKEY_URL` (ver `valkeyEnvPrefix`). O `:` final é opcional.
+     */
+    VALKEY_CHANNEL_PREFIX: z
+      .string()
+      .transform((v) => v.trim().replace(/:+$/, ""))
+      .pipe(z.string().regex(VALKEY_PREFIX_RE, "use letras, números, _ . - e : (sem espaço nem *)"))
+      .optional(),
     /** Pasta dos arquivos originais; caminho relativo vale a partir da raiz do repositório. */
     FILES_DIR: z
       .string()

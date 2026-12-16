@@ -12,6 +12,8 @@ import {
   eventsChannel,
   type PipelineQueues,
   subscribeEvents,
+  valkeyEnvPrefix,
+  whatsappCommandsChannel,
   whatsappTestChannel,
 } from "@botbot/queue";
 import cors from "@fastify/cors";
@@ -136,9 +138,9 @@ export type ServerDeps = {
   };
   /** WhatsApp: canais dos comandos e do harness de teste (testes trocam pelo prefixo próprio). */
   whatsapp?: {
-    /** Padrão `whatsapp:commands`. */
+    /** Padrão `<prefixo>:whatsapp:commands`. */
     commandsChannel?: string;
-    /** Padrão `whatsapp:test`; só vale com `WHATSAPP_FAKE_SOCKET=1` e `NODE_ENV=test`. */
+    /** Padrão `<prefixo>:whatsapp:test`; só vale com `WHATSAPP_FAKE_SOCKET=1` e `NODE_ENV=test`. */
     testChannel?: string;
   };
   /** Copiloto do dono (Plano 8). Testes trocam o catálogo e encurtam os limites. */
@@ -275,6 +277,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     ...(deps.urlLookup ? { lookup: deps.urlLookup } : {}),
   });
   app.register(embeddingRoutes, { db, enqueue: deps.enqueue, embedderFor });
+  /** Prefixo de ambiente dos canais pub/sub (`db<N>` ou `VALKEY_CHANNEL_PREFIX`). */
+  const channelPrefix = valkeyEnvPrefix(env.VALKEY_URL, env.VALKEY_CHANNEL_PREFIX);
   const rt = deps.realtime ?? {};
   let ownValkey: ReturnType<typeof createValkey> | null = null;
   /** Conexão de comandos do processo (eventos, limites), aberta no primeiro uso. */
@@ -288,11 +292,15 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     log: app.log,
     ...(rt.pingMs !== undefined ? { pingMs: rt.pingMs } : {}),
     subscribe: (handler) => {
-      return subscribeEvents(commandValkey(), handler, rt.eventsChannel ?? eventsChannel(), (err) =>
-        app.log.warn(
-          { errorType: err instanceof Error ? err.name : typeof err },
-          "erro na inscrição de eventos",
-        ),
+      return subscribeEvents(
+        commandValkey(),
+        handler,
+        rt.eventsChannel ?? eventsChannel(channelPrefix),
+        (err) =>
+          app.log.warn(
+            { errorType: err instanceof Error ? err.name : typeof err },
+            "erro na inscrição de eventos",
+          ),
       );
     },
   });
@@ -321,7 +329,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         db,
         valkey: commandValkey(),
         queues,
-        eventsChannel: rt.eventsChannel ?? eventsChannel(),
+        eventsChannel: rt.eventsChannel ?? eventsChannel(channelPrefix),
         log: app.log,
         now: () => new Date(),
         ...(pl.groupingWindowMs !== undefined
@@ -353,10 +361,10 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   app.register(whatsappRoutes, {
     db,
     pipeline,
-    ...(wa.commandsChannel ? { commandsChannel: wa.commandsChannel } : {}),
+    commandsChannel: wa.commandsChannel ?? whatsappCommandsChannel(channelPrefix),
     // Harness do E2E: sem a variável (conferida em env.ts), as rotas de teste nem existem.
     ...(env.WHATSAPP_FAKE_SOCKET && env.NODE_ENV === "test"
-      ? { testChannel: wa.testChannel ?? whatsappTestChannel() }
+      ? { testChannel: wa.testChannel ?? whatsappTestChannel(channelPrefix) }
       : {}),
   });
   app.register(conversationRoutes, { db, pipeline });

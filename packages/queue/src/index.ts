@@ -115,6 +115,8 @@ export {
   eventsChannel,
   publishEvent,
   subscribeEvents,
+  VALKEY_PREFIX_RE,
+  valkeyEnvPrefix,
 } from "./events.ts";
 export {
   type AutoReturnJob,
