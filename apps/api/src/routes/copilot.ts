@@ -46,6 +46,8 @@ export type CopilotRoutesOptions = {
   env: Env;
   createProvider: typeof createProvider;
   sessions: InternalSessions;
+  /** Fetch protegido do `ler_site` (testes liberam o servidor local). */
+  webFetch?: typeof fetch;
   catalog: readonly CopilotTool[];
   emit: CopilotEmit;
   access: CopilotAccess;
@@ -155,6 +157,7 @@ export async function copilotRoutes(app: FastifyInstance, opts: CopilotRoutesOpt
     db,
     log: app.log,
     sessions: opts.sessions,
+    ...(opts.webFetch ? { webFetch: opts.webFetch } : {}),
     catalog: opts.catalog,
     buildProvider,
     emit: opts.emit,

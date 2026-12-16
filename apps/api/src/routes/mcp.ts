@@ -34,6 +34,8 @@ export type McpRouteOptions = {
   db: Db;
   /** Sessões internas do `app.inject` (as mesmas do runtime do Copiloto, P8-13). */
   sessions: InternalSessions;
+  /** Fetch protegido do `ler_site` (testes liberam o servidor local). */
+  webFetch?: typeof fetch;
   /** Limite de chamadas por credencial e minuto (padrão 120; os testes baixam). */
   rateLimitPerMin?: number;
   /** Relógio (testes). */
@@ -177,7 +179,9 @@ export async function mcpRoutes(app: FastifyInstance, opts: McpRouteOptions) {
           mensagem: `Ação sensível, não executada: ${efeito}. Confirme com o dono e chame de novo com confirmar: true.`,
         });
       }
-      const injector = createOwnerInjector(app, opts.sessions, session, null);
+      const injector = createOwnerInjector(app, opts.sessions, session, null, {
+        ...(opts.webFetch ? { webFetch: opts.webFetch } : {}),
+      });
       try {
         const result = await runCopilotTool(t, injector.ctx, args);
         audit(result.ok ? "ok" : result.erro);

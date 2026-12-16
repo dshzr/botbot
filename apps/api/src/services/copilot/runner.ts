@@ -36,6 +36,8 @@ export type CopilotRunnerDeps = {
   db: Db;
   log: FastifyBaseLogger;
   sessions: InternalSessions;
+  /** Fetch protegido das ferramentas que leem a internet (`ler_site`). */
+  webFetch?: typeof fetch;
   catalog: readonly CopilotTool[];
   buildProvider(workspaceId: string, providerId: string): Promise<BuiltProvider | null>;
   emit: CopilotEmit;
@@ -351,7 +353,9 @@ export function createCopilotRunner(deps: CopilotRunnerDeps) {
   ) {
     const { workspaceId } = owner.ctx;
     const repo = scoped(db, workspaceId).copilot;
-    const injector = createOwnerInjector(deps.app, deps.sessions, owner, threadId);
+    const injector = createOwnerInjector(deps.app, deps.sessions, owner, threadId, {
+      ...(deps.webFetch ? { webFetch: deps.webFetch } : {}),
+    });
     const redact = (t: string) => redactSecret(t, built.secret);
     let status = "error";
     let toolCalls = 0;

@@ -135,12 +135,14 @@ export function createOwnerInjector(
   sessions: InternalSessions,
   session: Session,
   threadId: string | null,
+  opts: { webFetch?: typeof fetch } = {},
 ): { ctx: CopilotToolCtx; close(): void } {
   const token = sessions.issue(session);
   let closed = false;
   const ctx: CopilotToolCtx = {
     workspaceId: session.ctx.workspaceId,
     threadId,
+    ...(opts.webFetch ? { webFetch: opts.webFetch } : {}),
     async inject(method, url, body): Promise<CopilotInjectResult> {
       if (closed) throw new BlockedPathError("sessão encerrada");
       checkToolPath(url);

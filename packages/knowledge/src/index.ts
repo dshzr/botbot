@@ -9,6 +9,17 @@ export {
   type EmbeddingTarget,
 } from "./embedder.ts";
 export { extractText } from "./extract.ts";
+export {
+  type FetchedPage,
+  type FetchPageOptions,
+  fetchBody,
+  fetchPage,
+  MAX_PAGE_BYTES,
+  PAGE_TIMEOUT_MS,
+  PageError,
+  type PageErrorCode,
+  type PageLink,
+} from "./fetch-page.ts";
 export { htmlToSections } from "./html.ts";
 export {
   DEFAULT_MIN_SCORE,
@@ -17,6 +28,19 @@ export {
   type SearchHit,
   searchKnowledge,
 } from "./search.ts";
+export {
+  parseRobots,
+  type ReadSiteOptions,
+  readSite,
+  SITE_DEFAULT_PAGES,
+  SITE_MAX_PAGES,
+  SITE_PAGE_CHARS,
+  SITE_TOTAL_CHARS,
+  SiteError,
+  type SiteErrorCode,
+  type SitePage,
+  type SiteResult,
+} from "./site.ts";
 export {
   FAQ_TOOL_NAME,
   FAQ_UNAVAILABLE_WARNING,
