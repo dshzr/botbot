@@ -42,9 +42,9 @@ test("dono configura, sai, entra e cadastra o OpenRouter sem a chave vazar", asy
     await page.screenshot({ path: `${SCREENS}/task-9-painel-claro.png`, fullPage: true });
   }
 
-  // Item de plano futuro: estado vazio.
+  // Conectores ainda sem nenhum: estado vazio com o botão de criar.
   await nav.getByRole("link", { name: "Conectores" }).click();
-  await expect(page.getByText("Disponível em breve")).toBeVisible();
+  await expect(page.getByText("Nenhum conector ainda")).toBeVisible();
 
   // Depois de configurar, /configurar não abre mais.
   await page.goto("/configurar");

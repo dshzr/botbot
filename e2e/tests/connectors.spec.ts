@@ -132,12 +132,13 @@ test("cria a ferramenta HTTP, testa, liga no atendente e usa na janela de teste"
   await page.getByRole("button", { name: "Salvar", exact: true }).click();
   await expect(page.getByText(/Tudo salvo/)).toBeVisible();
 
-  // Janela de teste: o modelo falso chama `pedido`; o passo aparece com a saída da API.
+  // Janela de teste: o modelo vê a ferramenta como `<conector>__<ferramenta>` ("API da loja" →
+  // `api_da_loja__pedido`); o modelo falso a chama e o passo aparece com a saída da API.
   await page.goto(`/atendentes/${lia.id}/testar`);
-  await page.getByLabel("Mensagem", { exact: true }).fill('#ferramenta:pedido {"pedido":"123"}');
+  await page.getByLabel("Mensagem", { exact: true }).fill('#ferramenta:api_da_loja__pedido {"pedido":"123"}');
   await page.getByRole("button", { name: "Enviar", exact: true }).click();
   const steps = page.getByRole("complementary", { name: "Passos do atendente" });
-  await expect(steps.getByText("pedido", { exact: true })).toBeVisible();
+  await expect(steps.getByText(/api_da_loja__pedido/).first()).toBeVisible();
   await steps.getByText("Entrada e saída").first().click();
   await expect(steps).toContainText("Saiu para entrega");
   await expect(page.getByRole("log", { name: "Conversa" }).getByText(/^eco:/)).toBeVisible();
