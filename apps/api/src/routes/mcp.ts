@@ -100,13 +100,14 @@ const toCallResult = (result: CopilotToolResult): CallToolResult => ({
 
 type OwnerSession = Parameters<typeof createOwnerInjector>[2];
 
-/** Sessão do dono da credencial; usuário que saiu do workspace da credencial → `null`. */
+/** Sessão do dono da credencial; quem saiu do workspace ou não é dono → `null` (401). */
 async function ownerSession(db: Db, identity: CopilotIdentity): Promise<OwnerSession | null> {
   const [member, profile] = await Promise.all([
     findMembershipOf(db, identity.userId),
     findUserProfile(db, identity.userId),
   ]);
   if (!member || !profile || member.workspace.id !== identity.workspaceId) return null;
+  if (member.role !== "owner") return null;
   return {
     ctx: { userId: identity.userId, workspaceId: identity.workspaceId, role: member.role },
     identity: { user: profile, workspace: member.workspace },

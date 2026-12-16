@@ -233,7 +233,7 @@ export async function copilotRoutes(app: FastifyInstance, opts: CopilotRoutesOpt
     });
 
     scope.get("/api/copilot/threads", async (request) => {
-      const threads = await repo(request).threads.list();
+      const threads = await repo(request).threads.list(request.ctx.userId);
       return {
         threads: threads.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt })),
       };

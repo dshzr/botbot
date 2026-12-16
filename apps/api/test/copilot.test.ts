@@ -5,7 +5,15 @@ import {
   type ModelProvider,
   createProvider as realCreateProvider,
 } from "@botbot/agent";
-import { assistantMessages, assistantPending, assistantSteps, eq, memberships } from "@botbot/db";
+import {
+  assistantMessages,
+  assistantPending,
+  assistantSteps,
+  eq,
+  memberships,
+  scoped,
+  user,
+} from "@botbot/db";
 import { createValkey, eventsChannel } from "@botbot/queue";
 import type { InjectOptions } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -13,7 +21,11 @@ import WebSocket from "ws";
 import { z } from "zod";
 import { memoryCopilotAccess } from "../src/services/copilot/access.ts";
 import type { CopilotRunner } from "../src/services/copilot/runner.ts";
-import { checkToolPath, createInternalSessions } from "../src/services/copilot-tools/inject.ts";
+import {
+  canonicalToolPath,
+  checkToolPath,
+  createInternalSessions,
+} from "../src/services/copilot-tools/inject.ts";
 import { type CopilotTool, defineCopilotTool } from "../src/services/copilot-tools/types.ts";
 import { useOwner, useTestServer, valkeyUrl, WEB_URL } from "./helpers.ts";
 
@@ -324,15 +336,60 @@ describe("Copiloto: caminhos proibidos às ferramentas (P8-13)", () => {
       "/api/x/%2Fcopilot",
       "/api/x\\copilot",
       "/apix/copilot",
+      // QA Minor 2: encoding, `..`, `//` e maiúsculas não escapam do bloqueio.
+      "/api/%61uth/sign-in/email",
+      "/api/%2561uth",
+      "/api/copilot/../auth",
+      "/api//auth/sign-out",
+      "/api/./mcp",
+      "/api/AUTH/sign-out",
+      "/api/Copilot/threads",
+      "/api/%6d%63%70",
+      "/api/x/%00",
+      "/api/%E0%A4%A",
+      "/api/x#/../auth",
     ]) {
       expect(() => checkToolPath(url), url).toThrow();
     }
     expect(checkToolPath("/api/attendants?limit=5")).toBe("/api/attendants?limit=5");
     expect(checkToolPath("/api/me")).toBe("/api/me");
+    expect(checkToolPath("/api/faqs/caf%C3%A9")).toBe("/api/faqs/caf%C3%A9");
+  });
+
+  it("forma canônica: decodifica até estabilizar, resolve `..`/`//` e usa minúsculas", () => {
+    expect(canonicalToolPath("/api/%61uth")).toBe("/api/auth");
+    expect(canonicalToolPath("/api/%2561uth")).toBe("/api/auth");
+    expect(canonicalToolPath("/api/copilot/../AUTH//x/./y")).toBe("/api/auth/x/y");
+    expect(canonicalToolPath("/api/../../etc")).toBeNull();
+    expect(canonicalToolPath("/api/%E0%A4%A")).toBeNull();
+    expect(canonicalToolPath("/api/a%5Cb")).toBeNull();
+    expect(canonicalToolPath(`/api/${"%25".repeat(8)}61`)).toBeNull();
   });
 });
 
 describe("Copiloto: só o dono", () => {
+  it("a lista de conversas só mostra as do próprio usuário (QA Minor 3)", async () => {
+    const mine = await newThread();
+    const otherId = `outro-${randomUUID()}`;
+    await s
+      .db()
+      .insert(user)
+      .values({ id: otherId, name: "Outra pessoa", email: `${otherId}@x.test` });
+    const theirs = await scoped(s.db(), o.workspaceId()).copilot.threads.create({
+      userId: otherId,
+      title: "Conversa alheia",
+    });
+    const res = await req({ method: "GET", url: "/api/copilot/threads" });
+    expect(res.statusCode).toBe(200);
+    const ids = (res.json() as { threads: { id: string }[] }).threads.map((t) => t.id);
+    expect(ids).toContain(mine);
+    expect(ids).not.toContain(theirs.id);
+    const repo = scoped(s.db(), o.workspaceId()).copilot.threads;
+    expect((await repo.list(otherId)).map((t) => t.id)).toEqual([theirs.id]);
+    await repo.remove(theirs.id);
+    await s.db().delete(user).where(eq(user.id, otherId));
+  });
+
   it("quem não é dono recebe 403 em todas as rotas", async () => {
     const id = await newThread();
     await s

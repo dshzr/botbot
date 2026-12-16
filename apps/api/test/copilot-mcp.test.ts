@@ -158,6 +158,26 @@ describe("MCP interno do Botbot", () => {
     expect((await raw(turn.token, listBody)).status).toBe(401);
   });
 
+  it("membro que não é dono (role ≠ owner) → 401 (QA Minor 1)", async () => {
+    const turn = await turnToken();
+    expect((await raw(turn.token, listBody)).status).toBe(200);
+    const setRole = (role: string) =>
+      s
+        .db()
+        .update(memberships)
+        .set({ role: role as "owner" })
+        .where(sql`${memberships.userId} = ${o.userId()}`);
+    await setRole("member");
+    try {
+      const res = await raw(turn.token, listBody);
+      expect(res.status).toBe(401);
+      expect(res.headers.get("www-authenticate")).toMatch(/Bearer/i);
+    } finally {
+      await setRole("owner");
+    }
+    expect((await raw(turn.token, listBody)).status).toBe(200);
+  });
+
   it("dono que saiu do workspace da credencial → 401", async () => {
     const turn = await turnToken(other.user, other.ws);
     expect((await raw(turn.token, listBody)).status).toBe(200);

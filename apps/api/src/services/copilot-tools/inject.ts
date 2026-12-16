@@ -67,15 +67,60 @@ export class BlockedPathError extends Error {
   override name = "BlockedPathError";
 }
 
+const MAX_DECODE_ROUNDS = 5;
+
+/**
+ * Forma canônica do caminho, só para comparar com os bloqueios. Os passos são:
+ * 1. decodifica percent-encoding até estabilizar (`%2561` → `%61` → `a`);
+ * 2. resolve `.`, `..` e `//`;
+ * 3. passa para minúsculas.
+ * Escape inválido, controle, `\` ou `..` acima da raiz → `null`.
+ */
+export function canonicalToolPath(rawPath: string): string | null {
+  let path = rawPath;
+  for (let round = 0; ; round++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(path);
+    } catch {
+      return null;
+    }
+    if (next === path) break;
+    if (round >= MAX_DECODE_ROUNDS) return null;
+    path = next;
+  }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: recusa caracteres de controle.
+  if (/[\\\u0000-\u001f\u007f]/.test(path)) return null;
+  const out: string[] = [];
+  for (const seg of path.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length === 0) return null;
+      out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+  return `/${out.join("/")}`.toLowerCase();
+}
+
 /** Só caminhos `/api/...` normais, sem `..`, sem `%2e`, fora dos prefixos bloqueados. */
 export function checkToolPath(url: string): string {
-  if (!url.startsWith("/api/") || url.includes("..") || /%2e|%2f|%5c|\\/i.test(url)) {
+  if (!url.startsWith("/api/") || url.includes("..") || /%2e|%2f|%5c|\\|#/i.test(url)) {
     throw new BlockedPathError("caminho não permitido");
   }
+  const rawPath = url.split("?")[0] ?? "";
   const path = new URL(url, "http://interno").pathname;
-  if (path !== url.split("?")[0]) throw new BlockedPathError("caminho não permitido");
+  if (path !== rawPath) throw new BlockedPathError("caminho não permitido");
+  // Defesa em profundidade: compara a forma canônica (decodificada, resolvida, minúscula).
+  const canonical = canonicalToolPath(rawPath);
+  if (canonical === null || !canonical.startsWith("/api/")) {
+    throw new BlockedPathError("caminho não permitido");
+  }
   for (const p of BLOCKED_PREFIXES) {
-    if (path === p || path.startsWith(`${p}/`)) throw new BlockedPathError("caminho não permitido");
+    if (canonical === p || canonical.startsWith(`${p}/`)) {
+      throw new BlockedPathError("caminho não permitido");
+    }
   }
   return url;
 }

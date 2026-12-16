@@ -25,7 +25,8 @@ export function copilotRepos(db: DbExecutor, workspaceId: string) {
 
   return {
     threads: {
-      list: () =>
+      /** Só as conversas do próprio usuário (igual ao `threadOf` da rota). */
+      list: (userId: string) =>
         db
           .select({
             id: assistantThreads.id,
@@ -33,7 +34,7 @@ export function copilotRepos(db: DbExecutor, workspaceId: string) {
             updatedAt: assistantThreads.updatedAt,
           })
           .from(assistantThreads)
-          .where(inWs(assistantThreads))
+          .where(and(inWs(assistantThreads), eq(assistantThreads.userId, userId)))
           .orderBy(desc(assistantThreads.updatedAt), desc(assistantThreads.id))
           .limit(200),
       get: async (id: string) => {
