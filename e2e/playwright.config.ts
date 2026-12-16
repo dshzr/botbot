@@ -26,8 +26,16 @@ export default defineConfig({
     },
     {
       name: "chromium",
-      testIgnore: /setup-and-providers\.spec\.ts/,
+      testIgnore: /(setup-and-providers|copilot)\.spec\.ts/,
       dependencies: ["setup"],
+      use: { ...devices["Desktop Chrome"] },
+    },
+    // O Copiloto cria atendente, FAQ e caixa de entrada (caixa não se apaga): roda depois dos
+    // outros specs, que esperam telas vazias.
+    {
+      name: "copiloto",
+      testMatch: /copilot\.spec\.ts/,
+      dependencies: ["chromium"],
       use: { ...devices["Desktop Chrome"] },
     },
   ],
