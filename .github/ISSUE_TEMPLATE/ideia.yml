@@ -1,0 +1,33 @@
+name: Sugerir uma ideia
+description: Uma funcionalidade nova ou uma melhoria.
+title: "[Ideia] "
+labels: ["ideia"]
+body:
+  - type: markdown
+    attributes:
+      value: Conte o problema que a ideia resolve. Isso ajuda mais do que descrever só a solução.
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qual problema isso resolve?
+      placeholder: Hoje, quando um cliente manda áudio, eu preciso...
+    validations:
+      required: true
+  - type: textarea
+    id: ideia
+    attributes:
+      label: Como você imagina?
+    validations:
+      required: true
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas que você já tentou
+  - type: dropdown
+    id: ajuda
+    attributes:
+      label: Quer ajudar a construir?
+      options:
+        - Não, só a ideia
+        - Sim, posso mandar um pull request
+        - Posso testar quando estiver pronto

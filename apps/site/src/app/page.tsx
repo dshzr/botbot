@@ -19,6 +19,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { Contribute, Roadmap } from "@/components/community";
 import { HeroChat } from "@/components/hero-chat";
 import { HowItWorks } from "@/components/how-it-works";
 import { Reveal } from "@/components/reveal";
@@ -50,6 +51,8 @@ export default function Home() {
       </section>
       <Features />
       <OpenSource />
+      <Roadmap />
+      <Contribute />
       <FinalCta />
       <Footer />
     </main>
@@ -97,6 +100,12 @@ function Nav() {
           </a>
           <a href="#codigo-aberto" className="transition hover:text-white">
             Como começar
+          </a>
+          <a href="#em-breve" className="hidden transition hover:text-white lg:inline">
+            Em breve
+          </a>
+          <a href="#colabore" className="hidden transition hover:text-white lg:inline">
+            Colabore
           </a>
         </nav>
         <a
