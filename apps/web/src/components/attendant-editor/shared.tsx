@@ -1,8 +1,8 @@
 "use client";
 
 import { cn } from "cn";
-import { Check, Plus, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { FiCheck as Check, FiPlus as Plus, FiX as X } from "react-icons/fi";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";

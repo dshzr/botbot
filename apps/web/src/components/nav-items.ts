@@ -1,13 +1,13 @@
 import {
-  BookOpenText,
-  Bot,
-  Inbox,
-  MessageSquareText,
-  MessagesSquare,
-  Plug,
-  Settings,
-  Sparkles,
-} from "lucide-react";
+  FiBookOpen as BookOpenText,
+  FiCpu as Bot,
+  FiInbox as Inbox,
+  FiMessageSquare as MessageSquareText,
+  FiMessageSquare as MessagesSquare,
+  FiLink as Plug,
+  FiSettings as Settings,
+  FiStar as Sparkles,
+} from "react-icons/fi";
 
 /**
  * Menu do painel, na ordem da barra lateral. `curto` é o rótulo da tab bar do celular.

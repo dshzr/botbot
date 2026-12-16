@@ -1,8 +1,8 @@
 "use client";
 
-import { ChevronLeft } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { FiChevronLeft as ChevronLeft } from "react-icons/fi";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

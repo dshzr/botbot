@@ -1,7 +1,7 @@
 "use client";
 
-import { Smile } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { FiSmile as Smile } from "react-icons/fi";
 import { Button } from "@/components/ui/button";
 
 const EMOJIS = [

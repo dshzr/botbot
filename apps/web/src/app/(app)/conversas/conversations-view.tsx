@@ -1,8 +1,8 @@
 "use client";
 
-import { BellRing, MessagesSquare, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FiBell as BellRing, FiMessageSquare as MessagesSquare, FiX as X } from "react-icons/fi";
 import { ConversationList, type ListStatus } from "@/components/conversations/conversation-list";
 import { Thread } from "@/components/conversations/thread";
 import { useHandoffCount, useRealtimeEvent, useRealtimeReconnect } from "@/components/realtime";

@@ -1,8 +1,14 @@
 "use client";
 
-import { Inbox as InboxIcon, Plus, RotateCw, Search, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import {
+  FiInbox as InboxIcon,
+  FiPlus as Plus,
+  FiRotateCw as RotateCw,
+  FiSearch as Search,
+  FiAlertTriangle as TriangleAlert,
+} from "react-icons/fi";
 import { EmptyState } from "@/components/empty-state";
 import { ConnectDialog } from "@/components/inboxes/connect-dialog";
 import { PageHeader } from "@/components/page-header";

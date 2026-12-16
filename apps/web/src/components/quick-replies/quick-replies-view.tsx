@@ -1,7 +1,13 @@
 "use client";
 
-import { MessageSquareText, Pencil, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import {
+  FiMessageSquare as MessageSquareText,
+  FiEdit2 as Pencil,
+  FiPlus as Plus,
+  FiRotateCw as RotateCw,
+  FiTrash2 as Trash2,
+} from "react-icons/fi";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";

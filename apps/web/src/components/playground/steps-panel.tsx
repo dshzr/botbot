@@ -2,14 +2,14 @@
 
 import { cn } from "cn";
 import {
-  BookOpenText,
-  ChevronRight,
-  CircleAlert,
-  Clock,
-  Cpu,
-  LoaderCircle,
-  Wrench,
-} from "lucide-react";
+  FiBookOpen as BookOpenText,
+  FiChevronRight as ChevronRight,
+  FiAlertCircle as CircleAlert,
+  FiClock as Clock,
+  FiLayers as Cpu,
+  FiLoader as LoaderCircle,
+  FiTool as Wrench,
+} from "react-icons/fi";
 import { Badge } from "@/components/ui/badge";
 import { costLabel, type TurnKnowledge, type TurnStep, type TurnUsage } from "@/lib/playground";
 

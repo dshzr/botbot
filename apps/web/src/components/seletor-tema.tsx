@@ -1,7 +1,7 @@
 "use client";
 
-import { Monitor, Moon, Sun } from "lucide-react";
 import { useState } from "react";
+import { FiMonitor as Monitor, FiMoon as Moon, FiSun as Sun } from "react-icons/fi";
 import { aplicarTema, type Tema } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 

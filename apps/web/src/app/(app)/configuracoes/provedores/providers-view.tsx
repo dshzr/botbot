@@ -1,8 +1,14 @@
 "use client";
 
-import { Cpu, Pencil, Plus, Trash2, Zap } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import {
+  FiLayers as Cpu,
+  FiEdit2 as Pencil,
+  FiPlus as Plus,
+  FiTrash2 as Trash2,
+  FiZap as Zap,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";

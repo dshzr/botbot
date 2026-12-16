@@ -1,7 +1,7 @@
 "use client";
 
-import { FileText, Paperclip, X } from "lucide-react";
 import { useRef } from "react";
+import { FiFileText as FileText, FiPaperclip as Paperclip, FiX as X } from "react-icons/fi";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ACCEPT_ATTR, formatSize, MAX_FILES, pickFiles } from "@/lib/copilot";

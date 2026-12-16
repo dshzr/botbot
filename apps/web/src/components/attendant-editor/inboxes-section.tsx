@@ -1,8 +1,8 @@
 "use client";
 
-import { Inbox as InboxIcon, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { FiInbox as InboxIcon, FiRotateCw as RotateCw } from "react-icons/fi";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
 import { Button, buttonVariants } from "@/components/ui/button";

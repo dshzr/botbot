@@ -1,6 +1,11 @@
 import { cn } from "cn";
-import { ArrowUpRight, CircleCheck, CircleX, LoaderCircle } from "lucide-react";
 import Link from "next/link";
+import {
+  FiArrowUpRight as ArrowUpRight,
+  FiCheckCircle as CircleCheck,
+  FiXCircle as CircleX,
+  FiLoader as LoaderCircle,
+} from "react-icons/fi";
 import type { CopilotStep } from "@/lib/copilot";
 
 /** "criar_atendente" → "Criar atendente". */

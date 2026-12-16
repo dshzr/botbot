@@ -1,7 +1,13 @@
 "use client";
 
-import { MessageCircleQuestion, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
+import {
+  FiHelpCircle as MessageCircleQuestion,
+  FiEdit2 as Pencil,
+  FiPlus as Plus,
+  FiTrash2 as Trash2,
+  FiX as X,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";

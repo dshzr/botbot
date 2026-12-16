@@ -1,8 +1,13 @@
 "use client";
 
-import { BookOpenText, CircleCheck, Plug, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import {
+  FiBookOpen as BookOpenText,
+  FiCheckCircle as CircleCheck,
+  FiLink as Plug,
+  FiUser as UserRound,
+} from "react-icons/fi";
 import { ToolPicker } from "@/components/connectors/tool-picker";
 import { EmptyState } from "@/components/empty-state";
 import { buttonVariants } from "@/components/ui/button";

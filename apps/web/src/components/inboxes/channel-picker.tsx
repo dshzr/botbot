@@ -1,7 +1,12 @@
 "use client";
 
 import { cn } from "cn";
-import { Globe, type LucideIcon, MessageCircle, MessageSquareCode } from "lucide-react";
+import type { IconType as LucideIcon } from "react-icons";
+import {
+  FiGlobe as Globe,
+  FiMessageCircle as MessageCircle,
+  FiCode as MessageSquareCode,
+} from "react-icons/fi";
 
 export type PickableChannel = "widget" | "pagina_publica" | "whatsapp_qr";
 

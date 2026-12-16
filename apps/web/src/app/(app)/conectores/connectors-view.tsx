@@ -1,8 +1,13 @@
 "use client";
 
-import { Globe, Plug, Plus, Server } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import {
+  FiGlobe as Globe,
+  FiLink as Plug,
+  FiPlus as Plus,
+  FiServer as Server,
+} from "react-icons/fi";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";

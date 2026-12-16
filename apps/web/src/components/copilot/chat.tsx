@@ -1,17 +1,17 @@
 "use client";
 
 import { cn } from "cn";
-import {
-  ArrowUp,
-  CircleAlert,
-  RotateCcw,
-  Sparkles,
-  Square,
-  Trash2,
-  TriangleAlert,
-} from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  FiArrowUp as ArrowUp,
+  FiAlertCircle as CircleAlert,
+  FiRotateCcw as RotateCcw,
+  FiStar as Sparkles,
+  FiSquare as Square,
+  FiTrash2 as Trash2,
+  FiAlertTriangle as TriangleAlert,
+} from "react-icons/fi";
 import { useRealtimeEvent, useRealtimeReconnect } from "@/components/realtime";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {

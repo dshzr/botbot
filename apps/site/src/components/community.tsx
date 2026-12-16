@@ -1,15 +1,15 @@
-import {
-  Bug,
-  Gauge,
-  Library,
-  Lightbulb,
-  Mic,
-  ShieldQuestion,
-  Tags,
-  UserRound,
-  Workflow,
-} from "lucide-react";
 import type { ReactNode } from "react";
+import {
+  FiAlertOctagon as Bug,
+  FiActivity as Gauge,
+  FiBook as Library,
+  FiZap as Lightbulb,
+  FiMic as Mic,
+  FiHelpCircle as ShieldQuestion,
+  FiTag as Tags,
+  FiUser as UserRound,
+  FiGitBranch as Workflow,
+} from "react-icons/fi";
 import { Reveal } from "@/components/reveal";
 
 const REPO = "https://github.com/dshzr/botbot";

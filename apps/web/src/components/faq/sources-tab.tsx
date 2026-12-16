@@ -1,7 +1,13 @@
 "use client";
 
-import { FileText, Globe, Link2, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import {
+  FiFileText as FileText,
+  FiGlobe as Globe,
+  FiLink2 as Link2,
+  FiRefreshCw as RefreshCw,
+  FiTrash2 as Trash2,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";

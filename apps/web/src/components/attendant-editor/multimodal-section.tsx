@@ -1,6 +1,6 @@
 "use client";
 
-import { AudioLines, Image } from "lucide-react";
+import { FiVolume2 as AudioLines, FiImage as Image } from "react-icons/fi";
 import {
   ChoiceList,
   fieldId,

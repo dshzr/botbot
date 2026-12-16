@@ -1,7 +1,7 @@
 "use client";
 
-import { Upload } from "lucide-react";
 import { useRef, useState } from "react";
+import { FiUpload as Upload } from "react-icons/fi";
 import { cn } from "@/lib/utils";
 
 /** Área de arrastar ou escolher um arquivo; quem usa decide o que fazer com ele. */

@@ -1,7 +1,7 @@
 "use client";
 
-import { FlaskConical } from "lucide-react";
 import { useState } from "react";
+import { FiDroplet as FlaskConical } from "react-icons/fi";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";

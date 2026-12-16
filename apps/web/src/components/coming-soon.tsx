@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import type { IconType as LucideIcon } from "react-icons";
 import { EmptyState } from "./empty-state";
 import { PageHeader } from "./page-header";
 

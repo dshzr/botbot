@@ -1,20 +1,20 @@
 "use client";
 
-import {
-  Bot,
-  LayoutGrid,
-  List,
-  MessageCircle,
-  Pause,
-  Play,
-  Plus,
-  Search,
-  Trash2,
-  X,
-} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import {
+  FiCpu as Bot,
+  FiGrid as LayoutGrid,
+  FiList as List,
+  FiMessageCircle as MessageCircle,
+  FiPause as Pause,
+  FiPlay as Play,
+  FiPlus as Plus,
+  FiSearch as Search,
+  FiTrash2 as Trash2,
+  FiX as X,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { AttendantAvatar } from "@/components/attendant-avatar";
 import { EmptyState } from "@/components/empty-state";

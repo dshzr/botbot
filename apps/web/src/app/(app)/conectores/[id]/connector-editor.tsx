@@ -1,8 +1,8 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { FiTrash2 as Trash2 } from "react-icons/fi";
 import { toast } from "sonner";
 import { useUnsavedGuard } from "@/components/attendant-editor/use-unsaved-guard";
 import { BackLink } from "@/components/back-link";

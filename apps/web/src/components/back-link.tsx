@@ -1,5 +1,5 @@
-import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
+import { FiChevronLeft as ChevronLeft } from "react-icons/fi";
 
 /** "‹ Configurações" acima do título, como a navegação do iOS. */
 export function BackLink({ href, label }: { href: string; label: string }) {

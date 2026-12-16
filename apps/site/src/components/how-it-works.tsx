@@ -1,8 +1,13 @@
 "use client";
 
-import { BookOpenText, Bot, Inbox, Sparkles } from "lucide-react";
 import Image from "next/image";
 import { type ReactNode, useEffect, useState } from "react";
+import {
+  FiBookOpen as BookOpenText,
+  FiCpu as Bot,
+  FiInbox as Inbox,
+  FiStar as Sparkles,
+} from "react-icons/fi";
 
 type Step = { icon: ReactNode; title: string; text: string; image: string; alt: string };
 
@@ -76,7 +81,7 @@ export function HowItWorks() {
                 <div className="flex items-center gap-3">
                   <span
                     className={`grid size-9 place-items-center rounded-xl transition-colors duration-500 ${
-                      on ? "bg-brand text-white" : "bg-white/[0.06] text-white/60"
+                      on ? "bg-brand text-[#fff]" : "bg-white/[0.06] text-white/60"
                     }`}
                   >
                     {s.icon}

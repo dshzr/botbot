@@ -1,14 +1,14 @@
 "use client";
 
-import {
-  Bot,
-  ChevronLeft,
-  CircleAlert,
-  CircleUserRound,
-  Hand,
-  MessageSquareOff,
-} from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  FiCpu as Bot,
+  FiChevronLeft as ChevronLeft,
+  FiAlertCircle as CircleAlert,
+  FiUser as CircleUserRound,
+  FiUserCheck as Hand,
+  FiSlash as MessageSquareOff,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { useRealtimeEvent, useRealtimeReconnect } from "@/components/realtime";
 import { useTimeZone } from "@/components/time-zone";

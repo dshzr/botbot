@@ -1,8 +1,8 @@
 "use client";
 
-import { BookOpenText, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { FiBookOpen as BookOpenText, FiAlertTriangle as TriangleAlert } from "react-icons/fi";
 import { EmptyState } from "@/components/empty-state";
 import { buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

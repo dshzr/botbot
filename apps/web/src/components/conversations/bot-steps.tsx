@@ -1,7 +1,11 @@
 "use client";
 
-import { ChevronRight, CircleAlert, Wrench } from "lucide-react";
 import { useState } from "react";
+import {
+  FiChevronRight as ChevronRight,
+  FiAlertCircle as CircleAlert,
+  FiTool as Wrench,
+} from "react-icons/fi";
 import { formatMs } from "@/components/playground/steps-panel";
 import { apiFetch } from "@/lib/api";
 import { conversationError, prettyStepText, type Run, type Step } from "@/lib/conversations";

@@ -1,7 +1,12 @@
 "use client";
 
-import { RotateCw, ShieldAlert, Smartphone, Unplug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import {
+  FiRotateCw as RotateCw,
+  FiShieldOff as ShieldAlert,
+  FiSmartphone as Smartphone,
+  FiSlash as Unplug,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { Group } from "@/components/attendant-editor/shared";
 import { useRealtimeEvent } from "@/components/realtime";

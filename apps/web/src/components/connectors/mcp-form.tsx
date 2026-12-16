@@ -1,7 +1,7 @@
 "use client";
 
-import { KeyRound, ListRestart, Plug } from "lucide-react";
 import { useState } from "react";
+import { FiKey as KeyRound, FiRotateCcw as ListRestart, FiLink as Plug } from "react-icons/fi";
 import { FormField, Group } from "@/components/attendant-editor/shared";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";

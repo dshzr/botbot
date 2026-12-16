@@ -1,7 +1,7 @@
 "use client";
 
-import { Copy, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
+import { FiCopy as Copy, FiExternalLink as ExternalLink } from "react-icons/fi";
 import { FormField, Group } from "@/components/attendant-editor/shared";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

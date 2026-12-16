@@ -1,7 +1,7 @@
 "use client";
 
-import { Power } from "lucide-react";
 import { useEffect, useState } from "react";
+import { FiPower as Power } from "react-icons/fi";
 import { AttendantAvatar } from "@/components/attendant-avatar";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";

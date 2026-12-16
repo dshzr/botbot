@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react";
+import { FiStar as Sparkles } from "react-icons/fi";
 import { EmptyState } from "@/components/empty-state";
 
 /**

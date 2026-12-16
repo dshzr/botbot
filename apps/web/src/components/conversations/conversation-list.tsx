@@ -1,6 +1,10 @@
 "use client";
 
-import { CircleAlert, MessagesSquare, Search } from "lucide-react";
+import {
+  FiAlertCircle as CircleAlert,
+  FiMessageSquare as MessagesSquare,
+  FiSearch as Search,
+} from "react-icons/fi";
 import { useTimeZone } from "@/components/time-zone";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

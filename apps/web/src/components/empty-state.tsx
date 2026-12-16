@@ -1,5 +1,5 @@
-import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import type { IconType as LucideIcon } from "react-icons";
 
 /** Estado vazio centrado num cartão: ícone azul, título e texto de apoio. */
 export function EmptyState({

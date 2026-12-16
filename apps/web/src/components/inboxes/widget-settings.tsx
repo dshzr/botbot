@@ -1,7 +1,7 @@
 "use client";
 
-import { Copy, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { FiCopy as Copy, FiRotateCw as RotateCw } from "react-icons/fi";
 import { toast } from "sonner";
 import { FormField, Group, TagsInput } from "@/components/attendant-editor/shared";
 import { Button } from "@/components/ui/button";

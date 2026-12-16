@@ -1,7 +1,7 @@
 "use client";
 
-import { KeyRound, LockKeyhole } from "lucide-react";
 import { useState } from "react";
+import { FiKey as KeyRound, FiLock as LockKeyhole } from "react-icons/fi";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type CopilotPending, copilotErrorMessage, saveSecret } from "@/lib/copilot";

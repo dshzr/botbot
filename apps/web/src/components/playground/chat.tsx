@@ -1,20 +1,20 @@
 "use client";
 
 import { cn } from "cn";
-import {
-  ArrowUp,
-  CircleAlert,
-  ImagePlus,
-  ListTree,
-  RotateCcw,
-  Square,
-  SquarePen,
-  TriangleAlert,
-  X,
-} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import {
+  FiArrowUp as ArrowUp,
+  FiAlertCircle as CircleAlert,
+  FiImage as ImagePlus,
+  FiList as ListTree,
+  FiRotateCcw as RotateCcw,
+  FiSquare as Square,
+  FiEdit as SquarePen,
+  FiAlertTriangle as TriangleAlert,
+  FiX as X,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { AttendantAvatar } from "@/components/attendant-avatar";
 import { BackLink } from "@/components/back-link";

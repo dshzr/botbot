@@ -1,6 +1,6 @@
 "use client";
 
-import { ShieldAlert } from "lucide-react";
+import { FiShieldOff as ShieldAlert } from "react-icons/fi";
 import { Button } from "@/components/ui/button";
 import type { CopilotPending } from "@/lib/copilot";
 import { toolLabel } from "./step-card";

@@ -1,6 +1,6 @@
 "use client";
 
-import { Hand, Info, ServerCrash } from "lucide-react";
+import { FiUserCheck as Hand, FiInfo as Info, FiServer as ServerCrash } from "react-icons/fi";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {

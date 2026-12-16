@@ -1,7 +1,7 @@
 "use client";
 
-import { Eye, History, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
+import { FiEye as Eye, FiClock as History, FiRotateCcw as RotateCcw } from "react-icons/fi";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
 import { useTimeZone } from "@/components/time-zone";

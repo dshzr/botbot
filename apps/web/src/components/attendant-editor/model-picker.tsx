@@ -1,8 +1,15 @@
 "use client";
 
 import { cn } from "cn";
-import { Check, Eye, RefreshCw, Search, TriangleAlert, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
+import {
+  FiCheck as Check,
+  FiEye as Eye,
+  FiRefreshCw as RefreshCw,
+  FiSearch as Search,
+  FiAlertTriangle as TriangleAlert,
+  FiTool as Wrench,
+} from "react-icons/fi";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

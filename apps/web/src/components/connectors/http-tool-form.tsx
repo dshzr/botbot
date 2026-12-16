@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound, Plus, Trash2, X } from "lucide-react";
+import { FiKey as KeyRound, FiPlus as Plus, FiTrash2 as Trash2, FiX as X } from "react-icons/fi";
 import { FormField, Group, TagsInput } from "@/components/attendant-editor/shared";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

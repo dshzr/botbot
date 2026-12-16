@@ -1,8 +1,8 @@
 "use client";
 
-import { Archive } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
+import { FiArchive as Archive } from "react-icons/fi";
 import { toast } from "sonner";
 import { FormField, Group } from "@/components/attendant-editor/shared";
 import { useUnsavedGuard } from "@/components/attendant-editor/use-unsaved-guard";

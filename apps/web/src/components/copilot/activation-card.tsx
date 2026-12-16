@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, ShieldCheck, Sparkles } from "lucide-react";
 import { useState } from "react";
+import { FiCheck as Check, FiShield as ShieldCheck, FiStar as Sparkles } from "react-icons/fi";
 import { Button } from "@/components/ui/button";
 import { copilotApi, copilotErrorMessage } from "@/lib/copilot";
 

@@ -1,13 +1,13 @@
 "use client";
 
-import {
-  CircleCheckIcon,
-  InfoIcon,
-  Loader2Icon,
-  OctagonXIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
 import { useSyncExternalStore } from "react";
+import {
+  FiCheckCircle as CircleCheckIcon,
+  FiInfo as InfoIcon,
+  FiLoader as Loader2Icon,
+  FiXOctagon as OctagonXIcon,
+  FiAlertTriangle as TriangleAlertIcon,
+} from "react-icons/fi";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
 
 // Tema do app: `data-tema` no <html> (claro/escuro) ou, sem ele, o do sistema.

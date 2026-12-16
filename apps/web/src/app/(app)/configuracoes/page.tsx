@@ -1,6 +1,11 @@
-import { ChevronRight, Cpu, Network, UserRound } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import {
+  FiChevronRight as ChevronRight,
+  FiLayers as Cpu,
+  FiShare2 as Network,
+  FiUser as UserRound,
+} from "react-icons/fi";
 import { PageHeader } from "@/components/page-header";
 
 export const metadata: Metadata = { title: "Configurações" };

@@ -1,6 +1,6 @@
 "use client";
 
-import { TriangleAlert } from "lucide-react";
+import { FiAlertTriangle as TriangleAlert } from "react-icons/fi";
 import { ChoiceList } from "@/components/attendant-editor/shared";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import type { AttendantSummary } from "@/lib/attendants";

@@ -2,7 +2,7 @@
 
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
 import { cn } from "cn";
-import { CheckIcon, MinusIcon } from "lucide-react";
+import { FiCheck as CheckIcon, FiMinus as MinusIcon } from "react-icons/fi";
 
 /** Marcador redondo do iOS (seleção em listas): círculo vazio → azul preenchido com ✓. */
 function Checkbox({ className, ...props }: CheckboxPrimitive.Root.Props) {

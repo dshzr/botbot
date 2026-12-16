@@ -1,7 +1,7 @@
 "use client";
 
-import { MessageCircleQuestion } from "lucide-react";
 import { useState } from "react";
+import { FiHelpCircle as MessageCircleQuestion } from "react-icons/fi";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { type CopilotPending, MAX_TEXT } from "@/lib/copilot";

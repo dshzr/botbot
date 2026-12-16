@@ -1,8 +1,13 @@
 "use client";
 
 import { cn } from "cn";
-import { MessagesSquare, Plus, Power, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  FiMessageSquare as MessagesSquare,
+  FiPlus as Plus,
+  FiPower as Power,
+  FiRotateCcw as RotateCcw,
+} from "react-icons/fi";
 import { ActivationCard } from "@/components/copilot/activation-card";
 import { CopilotChat } from "@/components/copilot/chat";
 import { PageHeader } from "@/components/page-header";

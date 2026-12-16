@@ -1,7 +1,7 @@
 "use client";
 
-import { LifeBuoy } from "lucide-react";
 import Link from "next/link";
+import { FiLifeBuoy as LifeBuoy } from "react-icons/fi";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Segmented } from "@/components/ui/segmented";

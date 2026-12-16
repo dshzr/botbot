@@ -1,7 +1,12 @@
 "use client";
 
-import { ExternalLink, LoaderCircle, RotateCcw, TriangleAlert } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  FiExternalLink as ExternalLink,
+  FiLoader as LoaderCircle,
+  FiRotateCcw as RotateCcw,
+  FiAlertTriangle as TriangleAlert,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {

@@ -1,9 +1,9 @@
 "use client";
 
 import { cn } from "cn";
-import { MessageCircle } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { FiMessageCircle as MessageCircle } from "react-icons/fi";
 import { toast } from "sonner";
 import { AttendantAvatar } from "@/components/attendant-avatar";
 import { BackLink } from "@/components/back-link";

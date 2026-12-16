@@ -1,6 +1,11 @@
 "use client";
 
-import { CircleAlert, FileText, RotateCcw, X } from "lucide-react";
+import {
+  FiAlertCircle as CircleAlert,
+  FiFileText as FileText,
+  FiRotateCcw as RotateCcw,
+  FiX as X,
+} from "react-icons/fi";
 import { Button } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/attendants";
 import { AUTHOR_LABEL, type Message } from "@/lib/conversations";

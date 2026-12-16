@@ -1,8 +1,13 @@
 "use client";
 
 import { renderQuickReply } from "@botbot/core/quick-reply";
-import { ArrowUp, Loader2, Paperclip, X } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import {
+  FiArrowUp as ArrowUp,
+  FiLoader as Loader2,
+  FiPaperclip as Paperclip,
+  FiX as X,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";

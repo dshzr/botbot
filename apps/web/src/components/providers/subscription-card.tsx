@@ -1,8 +1,13 @@
 "use client";
 
-import { LogOut, Plug, RefreshCw, Zap } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
+import {
+  FiLogOut as LogOut,
+  FiLink as Plug,
+  FiRefreshCw as RefreshCw,
+  FiZap as Zap,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

@@ -1,9 +1,9 @@
 "use client";
 
-import { LogOut } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { FiLogOut as LogOut } from "react-icons/fi";
 import { BotbotLogo } from "@/components/botbot-logo";
 import { SeletorTema } from "@/components/seletor-tema";
 import { Button } from "@/components/ui/button";

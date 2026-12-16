@@ -1,8 +1,13 @@
 "use client";
 
-import { BookOpenText, Plus, Search, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import {
+  FiBookOpen as BookOpenText,
+  FiPlus as Plus,
+  FiSearch as Search,
+  FiTrash2 as Trash2,
+} from "react-icons/fi";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";

@@ -1,29 +1,30 @@
-import {
-  ArrowRight,
-  BookOpenText,
-  CalendarClock,
-  DatabaseBackup,
-  FileText,
-  Hand,
-  History,
-  Image,
-  Inbox,
-  KeyRound,
-  MessageCircle,
-  MessageSquareText,
-  Plug,
-  ServerCog,
-  ShieldCheck,
-  Sparkles,
-  Zap,
-} from "lucide-react";
 import type { ReactNode } from "react";
+import {
+  FiArrowRight as ArrowRight,
+  FiBookOpen as BookOpenText,
+  FiCalendar as CalendarClock,
+  FiDatabase as DatabaseBackup,
+  FiFileText as FileText,
+  FiUserCheck as Hand,
+  FiClock as History,
+  FiImage as Image,
+  FiInbox as Inbox,
+  FiKey as KeyRound,
+  FiMessageCircle as MessageCircle,
+  FiMessageSquare as MessageSquareText,
+  FiLink as Plug,
+  FiServer as ServerCog,
+  FiShield as ShieldCheck,
+  FiStar as Sparkles,
+  FiZap as Zap,
+} from "react-icons/fi";
 import { BotbotLogo } from "@/components/botbot-logo";
 import { Contribute, Roadmap } from "@/components/community";
 import { HeroChat } from "@/components/hero-chat";
 import { HowItWorks } from "@/components/how-it-works";
 import { Reveal } from "@/components/reveal";
 import { Terminal } from "@/components/terminal";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const GITHUB_URL = "https://github.com/dshzr/botbot";
 const AUTHOR = {
@@ -106,11 +107,14 @@ function Nav() {
             Colabore
           </a>
         </nav>
+        <div className="ml-auto">
+          <ThemeToggle />
+        </div>
         <a
           href={GITHUB_URL}
           target="_blank"
           rel="noreferrer"
-          className="ml-auto flex items-center gap-2 rounded-xl bg-white px-3.5 py-2 text-sm font-medium text-black transition hover:bg-white/85"
+          className="flex items-center gap-2 rounded-xl bg-white px-3.5 py-2 text-sm font-medium text-black transition hover:bg-white/85"
         >
           <GithubIcon />
           GitHub
@@ -159,7 +163,7 @@ function Hero() {
               href={GITHUB_URL}
               target="_blank"
               rel="noreferrer"
-              className="group flex items-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-semibold shadow-[0_10px_30px_-8px_rgb(10_132_255/0.8)] transition hover:brightness-110"
+              className="group flex items-center gap-2 rounded-xl bg-brand px-5 text-[#fff] py-3 text-sm font-semibold shadow-[0_10px_30px_-8px_rgb(10_132_255/0.8)] transition hover:brightness-110"
             >
               <GithubIcon />
               Ver no GitHub
@@ -326,7 +330,7 @@ function Features() {
                 f.wide ? "ring-glow" : ""
               }`}
             >
-              <span className="grid size-10 place-items-center rounded-xl bg-brand/15 text-brand-soft transition duration-500 group-hover:scale-110 group-hover:bg-brand group-hover:text-white">
+              <span className="grid size-10 place-items-center rounded-xl bg-brand/15 text-brand-soft transition duration-500 group-hover:scale-110 group-hover:bg-brand group-hover:text-[#fff]">
                 {f.icon}
               </span>
               <h3 className="mt-5 text-lg font-semibold tracking-tight">{f.title}</h3>
