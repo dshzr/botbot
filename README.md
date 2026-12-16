@@ -40,3 +40,9 @@ Se as portas 5432/6379 já estiverem em uso, ajuste `POSTGRES_PORT` e `VALKEY_PO
 - `pnpm db:up` / `pnpm db:down`: serviços de desenvolvimento
 - `pnpm db:migrate`: aplica as migrações em `DATABASE_URL`
 - `pnpm e2e`: Playwright (banco próprio `botbot_e2e`)
+
+## Licença
+
+Código aberto sob a [GNU AGPL-3.0](LICENSE). Você pode usar, estudar, mudar e distribuir o Botbot. Se oferecer uma versão modificada como serviço para outras pessoas, precisa disponibilizar o código dessa versão sob a mesma licença.
+
+Feito por [Wellington Santiago](https://www.linkedin.com/in/wellington-santiago-dev/) · [Well Builders](https://wellbuilders.com.br).
