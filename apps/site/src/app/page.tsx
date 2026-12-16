@@ -96,7 +96,7 @@ function Nav() {
             Funcionalidades
           </a>
           <a href="#codigo-aberto" className="transition hover:text-white">
-            Código aberto
+            Como começar
           </a>
         </nav>
         <a
@@ -363,13 +363,13 @@ function OpenSource() {
       <div className="mx-auto grid max-w-6xl items-center gap-14 px-6 lg:grid-cols-2">
         <div>
           <Reveal>
-            <p className="text-sm font-medium text-brand-soft">Código aberto</p>
+            <p className="text-sm font-medium text-brand-soft">Como começar</p>
             <h2 className="text-gradient mt-3 text-4xl font-semibold tracking-[-0.03em] sm:text-5xl">
               Seu, do código ao servidor
             </h2>
             <p className="mt-4 text-lg text-muted">
-              Clone o repositório, suba com Docker e comece a atender. Sem cadastro, sem limite de
-              conversas.
+              Para usar, instale pelo GitHub: clone o repositório, suba com Docker e crie a sua
+              conta de administrador no primeiro acesso. Sem limite de conversas.
             </p>
           </Reveal>
           <div className="mt-10 grid gap-6 sm:grid-cols-2">
