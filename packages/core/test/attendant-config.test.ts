@@ -19,7 +19,7 @@ describe("AttendantConfigSchema", () => {
     expect(cfg.safety.handoff).toEqual({
       onExplicitRequest: true,
       keywords: [],
-      afterUnknownAnswers: 2,
+      afterUnknownAnswers: 1,
       onToolFailure: true,
     });
     expect(cfg.access).toEqual({ ownerOnly: true });
@@ -34,7 +34,7 @@ describe("AttendantConfigSchema", () => {
     const r = AttendantConfigSchema.parse({ prompt: { instructions: "oi" }, model: {} });
     expect(r.prompt.instructions).toBe("oi");
     expect(r.model.maxOutputTokens).toBe(1024);
-    expect(r.safety.handoff.afterUnknownAnswers).toBe(2);
+    expect(r.safety.handoff.afterUnknownAnswers).toBe(1);
   });
 
   it("maxOutputTokens fica entre 64 e 32000", () => {

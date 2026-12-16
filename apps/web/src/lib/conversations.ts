@@ -126,7 +126,8 @@ export const AUTHOR_LABEL: Record<Author, string> = {
 };
 
 const HANDOFF_LABEL: Record<string, string> = {
-  palavra_chave: "Pediu para falar com alguém",
+  palavra_chave: "Usou uma palavra-chave de passagem",
+  pedido_do_contato: "Pediu para falar com alguém",
   respostas_sem_saber: "O bot não soube responder",
   falha_de_ferramenta: "Uma ferramenta do bot falhou",
   atendente_sem_modelo: "O atendente está sem modelo",

@@ -27,6 +27,7 @@ import {
 import {
   type AttendantConfig,
   decryptSecret,
+  explicitHandoffRequest,
   isUnknownReply,
   isWithinSchedule,
   keywordHandoff,
@@ -69,6 +70,7 @@ const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp
 /** Motivos de passagem decididos aqui (os do modelo vêm do `runTurn`). */
 export const HANDOFF_REASONS = {
   keyword: "palavra_chave",
+  explicitRequest: "pedido_do_contato",
   unknown: "respostas_sem_saber",
   toolFailure: "falha_de_ferramenta",
   noModel: "atendente_sem_modelo",
@@ -352,10 +354,17 @@ export async function conversationTurn(
     return { lastInboundId };
   }
 
-  // 2. Palavra-chave: passa para humano sem chamar o modelo.
+  // 2. Palavra-chave ou pedido explícito por uma pessoa: passa para humano sem chamar o modelo.
   const blockText = block.map((m) => m.text).join("\n");
   if (keywordHandoff(blockText, config.safety.handoff.keywords)) {
     await applyHandoff(deps, s, inbox, conversation.id, HANDOFF_REASONS.keyword);
+    return { lastInboundId };
+  }
+  if (
+    config.safety.handoff.onExplicitRequest &&
+    block.some((m) => explicitHandoffRequest(m.text))
+  ) {
+    await applyHandoff(deps, s, inbox, conversation.id, HANDOFF_REASONS.explicitRequest);
     return { lastInboundId };
   }
 

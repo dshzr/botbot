@@ -27,6 +27,7 @@ export {
   shouldBotReply,
 } from "./inbox-rules/gates.ts";
 export {
+  explicitHandoffRequest,
   isUnknownReply,
   keywordHandoff,
   nextUnknownStreak,

@@ -366,6 +366,31 @@ describe("pipeline de mensagens", () => {
     expect(inbound).toHaveLength(1);
   });
 
+  it("pedido explícito por uma pessoa passa para humano sem chamar o modelo", async () => {
+    const { send, s } = await setup({});
+    const r = await send("Oi, posso falar com uma pessoa?");
+    await waitFor(
+      async () => (await s.conversations.get(r.conversationId))?.state === "humano",
+      "humano",
+    );
+    await waitFor(() => deliveries.length === 1, "mensagem de passagem");
+    expect(deliveries[0]?.text).toBe(DEFAULT_HANDOFF_MESSAGE);
+    expect(calls).toHaveLength(0);
+    expect((await s.conversations.get(r.conversationId))?.handoffReason).toBe("pedido_do_contato");
+  });
+
+  it("com o pedido explícito desligado, o modelo responde", async () => {
+    const { send, s } = await setup({
+      config: (c) => {
+        c.safety.handoff.onExplicitRequest = false;
+      },
+    });
+    const r = await send("posso falar com uma pessoa?");
+    await waitFor(() => deliveries.length === 1, "resposta do bot");
+    expect(calls).toHaveLength(1);
+    expect((await s.conversations.get(r.conversationId))?.state).toBe("bot");
+  });
+
   it("palavra-chave passa para humano sem chamar o modelo", async () => {
     const { send, s, outbound } = await setup({
       config: (c) => {
@@ -510,7 +535,7 @@ describe("pipeline de mensagens", () => {
 
   it("ferramenta passar_para_humano: responde e passa para humano", async () => {
     const { send, s } = await setup();
-    const r = await send("#ferramenta:passar_para_humano quero uma pessoa");
+    const r = await send("#ferramenta:passar_para_humano meu pedido veio errado");
     await waitFor(() => deliveries.length === 2, "resposta e passagem");
     expect(deliveries[1]?.text).toBe(DEFAULT_HANDOFF_MESSAGE);
     expect((await s.conversations.get(r.conversationId))?.state).toBe("humano");
@@ -678,7 +703,7 @@ describe("pipeline de mensagens", () => {
     beforeCommit = async (id) => {
       await s.conversations.setState(id, "humano");
     };
-    const r = await send("#ferramenta:passar_para_humano quero uma pessoa");
+    const r = await send("#ferramenta:passar_para_humano meu pedido veio errado");
     const [run] = await waitFor(async () => {
       const rows = await runs(r.conversationId);
       return rows.length > 0 ? rows : null;

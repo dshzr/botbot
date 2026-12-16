@@ -81,7 +81,8 @@ describe("mensagens", () => {
 
 describe("rótulos", () => {
   it("handoff com rótulo conhecido ou texto legível", () => {
-    expect(handoffLabel("palavra_chave")).toBe("Pediu para falar com alguém");
+    expect(handoffLabel("palavra_chave")).toBe("Usou uma palavra-chave de passagem");
+    expect(handoffLabel("pedido_do_contato")).toBe("Pediu para falar com alguém");
     expect(handoffLabel("cliente_irritado")).toBe("cliente irritado");
     expect(handoffLabel(null)).toBeNull();
   });

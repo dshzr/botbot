@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  explicitHandoffRequest,
   type InboxSchedule,
   isUnknownReply,
   isWithinSchedule,
@@ -338,5 +339,38 @@ describe("renderQuickReply", () => {
       "Pedido {{pedido}} de Ana",
     );
     expect(renderQuickReply("Linha  com  espaços", { name: "Ana" })).toBe("Linha  com  espaços");
+  });
+});
+
+describe("explicitHandoffRequest", () => {
+  it("pedidos claros por uma pessoa, sem diferenciar maiúscula nem acento", () => {
+    for (const t of [
+      "Quero falar com uma pessoa, por favor",
+      "posso falar com um atendente?",
+      "Preciso falar com ALGUÉM",
+      "quero um atendente",
+      "me passa pra um humano",
+      "chama o vendedor",
+      "Atendente",
+      "humano!",
+      "uma pessoa por favor",
+      "quero atendimento humano",
+      "tem uma pessoa de verdade aí?",
+    ]) {
+      expect(explicitHandoffRequest(t), t).toBe(true);
+    }
+  });
+
+  it("menção sem pedido não passa a conversa", () => {
+    for (const t of [
+      "o atendente de ontem foi ótimo",
+      "preciso de alguém pra entregar amanhã",
+      "quero uma pizza grande",
+      "vocês abrem domingo?",
+      "os atendentes sumiram",
+      "quero ser atendente aí, tem vaga?",
+    ]) {
+      expect(explicitHandoffRequest(t), t).toBe(false);
+    }
   });
 });

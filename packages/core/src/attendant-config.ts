@@ -58,7 +58,8 @@ const SafetySchema = z.object({
     .object({
       onExplicitRequest: z.boolean().default(true),
       keywords: stringList,
-      afterUnknownAnswers: z.number().int().min(1).max(10).default(2),
+      // 1: a mensagem padrão de "não sei" já promete chamar uma pessoa.
+      afterUnknownAnswers: z.number().int().min(1).max(10).default(1),
       onToolFailure: z.boolean().default(true),
     })
     .prefault({}),
