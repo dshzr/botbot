@@ -31,7 +31,7 @@ const AUTHOR = {
   name: "Wellington Santiago",
   github: "https://github.com/dshzr",
   linkedin: "https://www.linkedin.com/in/wellington-santiago-dev/",
-  site: "https://wellbuilders.com.br",
+  site: "https://wellingtonsantiago.com.br",
 };
 
 export default function Home() {
@@ -460,7 +460,7 @@ function Footer() {
             rel="noreferrer"
             className="transition hover:text-white"
           >
-            Well Builders
+            wellingtonsantiago.com.br
           </a>
         </p>
         <div className="flex items-center gap-2 sm:ml-auto">

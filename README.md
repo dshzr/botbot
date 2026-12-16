@@ -6,7 +6,7 @@
 
 <p align="center">
   Atendentes de IA de código aberto para WhatsApp, site e equipe, no seu servidor.<br>
-  <a href="https://botbot.wellbuilders.com.br">Site</a> ·
+  <a href="https://botbot.wellingtonsantiago.com.br">Site</a> ·
   <a href="https://github.com/dshzr/botbot/issues/new?template=problema.yml">Reportar um problema</a> ·
   <a href="https://github.com/dshzr/botbot/issues/new?template=ideia.yml">Sugerir uma ideia</a>
 </p>
@@ -56,4 +56,4 @@ Se as portas 5432/6379 já estiverem em uso, ajuste `POSTGRES_PORT` e `VALKEY_PO
 
 Código aberto sob a [GNU AGPL-3.0](LICENSE). Você pode usar, estudar, mudar e distribuir o Botbot. Se oferecer uma versão modificada como serviço para outras pessoas, precisa disponibilizar o código dessa versão sob a mesma licença.
 
-Feito por [Wellington Santiago](https://www.linkedin.com/in/wellington-santiago-dev/) · [Well Builders](https://wellbuilders.com.br).
+Feito por [Wellington Santiago](https://www.linkedin.com/in/wellington-santiago-dev/) · [wellingtonsantiago.com.br](https://wellingtonsantiago.com.br).
