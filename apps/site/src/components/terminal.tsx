@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, Copy } from "lucide-react";
 import { useState } from "react";
+import { FiCheck as Check, FiCopy as Copy } from "react-icons/fi";
 
 const LINES: { cmd: string; note?: string }[] = [
   { cmd: "git clone https://github.com/dshzr/botbot.git && cd botbot" },
@@ -22,7 +22,7 @@ export function Terminal() {
   }
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#09090c] shadow-2xl">
+    <div className="dark-scope overflow-hidden rounded-2xl border border-white/10 bg-[#09090c] shadow-2xl">
       <div className="flex items-center gap-1.5 border-b border-white/10 px-4 py-3">
         <span className="size-2.5 rounded-full bg-[#ff5f57]" />
         <span className="size-2.5 rounded-full bg-[#febc2e]" />

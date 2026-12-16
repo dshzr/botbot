@@ -1,13 +1,52 @@
 @import "tailwindcss";
 
+/* Cores por tema: o escuro é o padrão e `html.light` troca tudo.
+   `white` e `black` viram "texto" e "inverso", então text-white/60 funciona nos dois temas. */
+:root {
+  --t-fg: 255 255 255;
+  --t-inv: 0 0 0;
+  --t-ink: #050507;
+  --t-panel: #0e0e12;
+  --t-muted: #9a9aa6;
+  --t-brand-soft: #5ac8fa;
+  --t-ok: #30d158;
+  --t-glow: 0.35;
+  color-scheme: dark;
+}
+html.light {
+  --t-fg: 12 12 18;
+  --t-inv: 255 255 255;
+  --t-ink: #f7f8fb;
+  --t-panel: #ffffff;
+  --t-muted: #5f6170;
+  --t-brand-soft: #0066d6;
+  --t-ok: #1a8f3e;
+  --t-glow: 0.22;
+  color-scheme: light;
+}
+/* Partes que ficam sempre escuras (celular e terminal de exemplo). */
+.dark-scope {
+  --t-fg: 255 255 255;
+  --t-inv: 0 0 0;
+  --t-muted: #9a9aa6;
+  --t-brand-soft: #5ac8fa;
+  --t-ok: #30d158;
+  color: rgb(var(--t-fg));
+}
+
+@theme inline {
+  --color-white: rgb(var(--t-fg));
+  --color-black: rgb(var(--t-inv));
+  --color-ink: var(--t-ink);
+  --color-panel: var(--t-panel);
+  --color-line: rgb(var(--t-fg) / 0.08);
+  --color-muted: var(--t-muted);
+  --color-brand-soft: var(--t-brand-soft);
+  --color-ok: var(--t-ok);
+}
+
 @theme {
-  --color-ink: #050507;
-  --color-panel: #0e0e12;
-  --color-line: rgb(255 255 255 / 0.08);
-  --color-muted: #9a9aa6;
   --color-brand: #0a84ff;
-  --color-brand-soft: #5ac8fa;
-  --color-ok: #30d158;
   --font-sans:
     "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -16,7 +55,7 @@
 html {
   scroll-behavior: smooth;
   background: var(--color-ink);
-  color-scheme: dark;
+  transition: background-color 0.3s ease;
 }
 
 body {
@@ -31,8 +70,8 @@ body {
 /* Fundo: grade suave que some nas bordas. */
 .grid-bg {
   background-image:
-    linear-gradient(to right, rgb(255 255 255 / 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(255 255 255 / 0.045) 1px, transparent 1px);
+    linear-gradient(to right, rgb(var(--t-fg) / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(var(--t-fg) / 0.045) 1px, transparent 1px);
   background-size: 56px 56px;
   mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 40%, transparent 100%);
 }
@@ -40,7 +79,7 @@ body {
 .glow {
   background: radial-gradient(
     closest-side,
-    rgb(10 132 255 / 0.35),
+    rgb(10 132 255 / var(--t-glow)),
     rgb(90 200 250 / 0.12) 55%,
     transparent
   );
@@ -48,7 +87,7 @@ body {
 }
 
 .text-gradient {
-  background: linear-gradient(180deg, #fff 30%, rgb(255 255 255 / 0.55));
+  background: linear-gradient(180deg, rgb(var(--t-fg)) 30%, rgb(var(--t-fg) / 0.55));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -63,8 +102,14 @@ body {
 
 .card {
   border: 1px solid var(--color-line);
-  background: linear-gradient(180deg, rgb(255 255 255 / 0.04), rgb(255 255 255 / 0.015));
+  background: linear-gradient(180deg, rgb(var(--t-fg) / 0.04), rgb(var(--t-fg) / 0.015));
   border-radius: 1.5rem;
+}
+html.light .card {
+  background: #fff;
+  box-shadow:
+    0 1px 2px rgb(16 24 40 / 0.04),
+    0 8px 24px -12px rgb(16 24 40 / 0.12);
 }
 
 /* Borda com brilho que gira (cartões em destaque). */

@@ -1,7 +1,12 @@
 "use client";
 
-import { BookOpen, Check, Hand, Plug } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  FiBook as BookOpen,
+  FiCheck as Check,
+  FiUserCheck as Hand,
+  FiLink as Plug,
+} from "react-icons/fi";
 
 type Who = "cliente" | "bot" | "equipe" | "sistema";
 type Line = { who: Who; text: string; tool?: { icon: ReactNode; label: string } };
@@ -86,7 +91,7 @@ export function HeroChat() {
   const shown = SCRIPT.slice(0, count);
 
   return (
-    <div className="relative mx-auto w-full max-w-[400px]">
+    <div className="dark-scope relative mx-auto w-full max-w-[400px]">
       {/* Cartões flutuantes: o que o atendente fez por trás. */}
       <div className="pointer-events-none absolute -left-28 -bottom-8 z-20 hidden w-60 flex-col gap-2 lg:flex">
         {tools.map((t) =>
