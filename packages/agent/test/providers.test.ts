@@ -210,6 +210,27 @@ describe("outros provedores: listModels", () => {
     expect(models.map((m) => m.id)).toEqual(["llama3.2"]);
   });
 
+  it("openai_compatible esconde modelos que não conversam (embeddings, rerank, áudio)", async () => {
+    handler = json({
+      data: [
+        { id: "qwen2.5:1.5b" },
+        { id: "bge-m3:latest" },
+        { id: "nomic-embed-text:latest" },
+        { id: "BAAI/bge-reranker-v2-m3" },
+        { id: "intfloat/e5-large" },
+        { id: "all-minilm:l6-v2" },
+        { id: "whisper-large-v3" },
+        { id: "llama3.2:3b" },
+        { id: "gemma3:4b" },
+      ],
+    });
+    const models = await createProvider(
+      rec({ kind: "openai_compatible", baseUrl: `${base}/v1`, secret: null }),
+      test,
+    ).listModels();
+    expect(models.map((m) => m.id)).toEqual(["qwen2.5:1.5b", "llama3.2:3b", "gemma3:4b"]);
+  });
+
   it("provedor que exige chave, sem chave → testConnection ok:false", async () => {
     const r = await createProvider(rec({ kind: "openai", secret: null }), test).testConnection();
     expect(r.ok).toBe(false);
