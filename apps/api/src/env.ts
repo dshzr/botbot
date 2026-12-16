@@ -2,6 +2,7 @@ import { isIP } from "node:net";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGuardedFetch } from "@botbot/agent";
+import { missingS3Vars } from "@botbot/files";
 import { z } from "zod";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -51,6 +52,13 @@ const EnvSchema = z
       .string()
       .default("./.data/files")
       .transform((p) => (isAbsolute(p) ? p : resolve(ROOT, p))),
+    /** Onde ficam os arquivos: `disk` (FILES_DIR, padrão) ou `s3` (MinIO; exige as S3_*). */
+    FILES_DRIVER: z.enum(["disk", "s3"]).default("disk"),
+    S3_ENDPOINT: z.string().optional(),
+    S3_REGION: z.string().default("us-east-1"),
+    S3_BUCKET: z.string().optional(),
+    S3_ACCESS_KEY_ID: z.string().optional(),
+    S3_SECRET_ACCESS_KEY: z.string().optional(),
     /** Dados do Botbot (credenciais das assinaturas); relativo vale a partir da raiz do repositório. */
     BOTBOT_DATA_DIR: z
       .string()
@@ -60,6 +68,13 @@ const EnvSchema = z
     CLAUDE_BIN: z.string().optional(),
     /** Só para testes e desenvolvimento: aponta um `codex` falso. Padrão: o do `@openai/codex` fixado. */
     CODEX_BIN: z.string().optional(),
+    /** Registro de onde o painel baixa as versões novas dos CLIs (os testes usam um falso local). */
+    NPM_REGISTRY_URL: z
+      .url()
+      .refine((u) => /^https?:\/\//.test(u), "use uma URL http(s)")
+      .default("https://registry.npmjs.org"),
+    /** Executável do npm usado na atualização dos CLIs (padrão: o do PATH). */
+    NPM_BIN: z.string().min(1).default("npm"),
     OLLAMA_URL: z.string().default("http://127.0.0.1:11434/v1"),
     /** Só para testes: troca qualquer alvo de embeddings pelo embedder `fake`. */
     EMBEDDINGS_FAKE: z
@@ -98,6 +113,12 @@ const EnvSchema = z
       .transform((v) => v === "1"),
   })
   .superRefine((env, ctx) => {
+    if (env.FILES_DRIVER === "s3") {
+      // Só o nome da variável vai na mensagem, nunca o valor.
+      for (const name of missingS3Vars(env)) {
+        ctx.addIssue({ code: "custom", path: [name], message: "obrigatória com FILES_DRIVER=s3" });
+      }
+    }
     for (const key of [
       "EMBEDDINGS_FAKE",
       "AGENT_SUBSCRIPTIONS_FAKE",

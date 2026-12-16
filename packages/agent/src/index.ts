@@ -53,6 +53,7 @@ export {
   type McpToolSuccess,
   type McpTransportKind,
 } from "./connectors/types.ts";
+export { type CostBilling, type CostUsage, costUsd } from "./cost.ts";
 export {
   buildCopilotTranscript,
   COPILOT_MAX_OUTPUT_TOKENS,
@@ -92,6 +93,16 @@ export { buildEnv as codexProcessEnv } from "./providers/codex/env.ts";
 export { NOT_CONNECTED_MESSAGE as CHATGPT_NOT_CONNECTED_MESSAGE } from "./providers/codex/run-attempt.ts";
 export { fakeAgentProvider } from "./providers/fake.ts";
 export { MAX_RESPONSE_BYTES, redactSecret } from "./providers/http.ts";
+export {
+  bundledCliVersion,
+  isManagedCli,
+  linkedVersion,
+  MANAGED_CLIS,
+  type ManagedCli,
+  managedBin,
+  managedCliDir,
+  resolveCliBin,
+} from "./providers/managed-bin.ts";
 export { OPENAI_BASE_URL } from "./providers/openai.ts";
 export { createProvider, isProviderKindAllowed } from "./providers/registry.ts";
 export {
