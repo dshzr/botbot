@@ -128,6 +128,8 @@ export function errorMessage(err: unknown, fallback = "Algo deu errado. Tente de
       return "O painel já foi configurado. Entre com sua conta.";
     case "invalid_body":
       return "Confira os campos destacados.";
+    case "ferramenta_invalida":
+      return "Uma ferramenta escolhida não existe mais. Recarregue a página e escolha de novo.";
     case "base_url_not_allowed":
       return "Esse endereço não é permitido.";
     case "secret_required_on_baseurl_change":

@@ -14,6 +14,8 @@ Object.assign(process.env, {
   BOTBOT_MASTER_KEY: E2E_MASTER_KEY,
   FILES_DIR: E2E_FILES_DIR,
   LOG_LEVEL: "info",
+  // Ferramentas de conector no E2E chamam o servidor HTTP local do teste (só com NODE_ENV=test).
+  CONNECTOR_TEST_ALLOW_ADDRESSES: "127.0.0.1",
 });
 delete process.env.BOTBOT_MASTER_KEY_PREVIOUS;
 

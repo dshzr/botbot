@@ -155,6 +155,14 @@ export function AttendantEditor({
           known.has(id),
         );
       }
+      // Idem para uma ferramenta de conector apagada (`ferramenta_invalida`).
+      if (payload.config.tools.connectorToolIds.length > 0) {
+        const { tools } = await apiFetch<{ tools: { id: string }[] }>("/api/connectors/tools");
+        const known = new Set(tools.map((t) => t.id));
+        payload.config.tools.connectorToolIds = payload.config.tools.connectorToolIds.filter((id) =>
+          known.has(id),
+        );
+      }
       const detail = await apiFetch<AttendantDetail>(`/api/attendants/${initial.id}`, {
         method: "PUT",
         body: payload,
