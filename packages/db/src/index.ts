@@ -24,6 +24,7 @@ export {
   type ConnectorSecretInput,
   type ConnectorTool,
   type ConnectorToolPatch,
+  ConnectorCatalogConflictError,
   ConnectorValidationError,
   type NewConnector,
   type NewConnectorTool,

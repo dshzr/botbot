@@ -17,7 +17,8 @@ import { workspaces } from "./workspaces.ts";
 export const CONNECTOR_KINDS = ["http", "mcp"] as const;
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
 
-export const CONNECTOR_STATUSES = ["unknown", "ok", "error"] as const;
+/** `pending`: conector do catálogo esperando o dono terminar o login (P10-4). */
+export const CONNECTOR_STATUSES = ["unknown", "ok", "error", "pending"] as const;
 export type ConnectorStatus = (typeof CONNECTOR_STATUSES)[number];
 
 export const CONNECTOR_HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -56,13 +57,21 @@ export const connectors = pgTable(
     secretsPreview: jsonb("secrets_preview").$type<Record<string, string>>().notNull().default({}),
     status: text("status", { enum: CONNECTOR_STATUSES }).notNull().default("unknown"),
     lastError: text("last_error"),
+    /** Entrada do catálogo (P10-3) de onde o conector veio; no máximo um por workspace. */
+    catalogId: text("catalog_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("connectors_workspace_id_idx").on(t.workspaceId),
+    uniqueIndex("connectors_workspace_catalog_unique")
+      .on(t.workspaceId, t.catalogId)
+      .where(sql`${t.catalogId} is not null`),
     check("connectors_kind_check", sql`${t.kind} in ('http', 'mcp')`),
-    check("connectors_status_check", sql`${t.status} in ('unknown', 'ok', 'error')`),
+    check(
+      "connectors_status_check",
+      sql`${t.status} in ('unknown', 'ok', 'error', 'pending')`,
+    ),
   ],
 );
 
@@ -102,4 +111,49 @@ export const connectorTools = pgTable(
       sql`${t.method} is null or ${t.method} in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')`,
     ),
   ],
+);
+
+/**
+ * Cliente OAuth registrado por Dynamic Client Registration (RFC 7591), por workspace e servidor de
+ * autorização (P10-2). `client_secret_encrypted` é o blob do `encryptSecret` (quase sempre nulo:
+ * o Botbot se registra como cliente público com PKCE).
+ */
+export const connectorOauthClients = pgTable(
+  "connector_oauth_clients",
+  {
+    id: uuid("id").primaryKey().$defaultFn(newId),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    issuer: text("issuer").notNull(),
+    redirectUri: text("redirect_uri").notNull(),
+    clientId: text("client_id").notNull(),
+    clientSecretEncrypted: text("client_secret_encrypted"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("connector_oauth_clients_unique").on(t.workspaceId, t.issuer, t.redirectUri),
+  ],
+);
+
+/**
+ * Login OAuth em andamento (P10-4/P10-5): uso único, vence em 10 min. `data_encrypted` guarda o
+ * code verifier do PKCE e o que o callback confere (issuer, redirect, resource), cifrado.
+ */
+export const connectorOauthStates = pgTable(
+  "connector_oauth_states",
+  {
+    id: uuid("id").primaryKey().$defaultFn(newId),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    connectorId: uuid("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    dataEncrypted: text("data_encrypted").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("connector_oauth_states_connector_idx").on(t.connectorId)],
 );

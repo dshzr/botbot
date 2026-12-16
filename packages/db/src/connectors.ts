@@ -12,9 +12,20 @@ import {
   CONNECTOR_TOOL_TIMEOUT_MIN_MS,
   type ConnectorKind,
   type ConnectorToolHeader,
+  connectorOauthClients,
+  connectorOauthStates,
   connectors,
   connectorTools,
 } from "./schema/connectors.ts";
+
+/** Já existe um conector desta entrada do catálogo no workspace (P10-4: 409 `ja_conectado`). */
+export class ConnectorCatalogConflictError extends Error {
+  override name = "ConnectorCatalogConflictError";
+  readonly code = "ja_conectado";
+  constructor() {
+    super("este serviço do catálogo já está conectado");
+  }
+}
 
 /** Entrada recusada pelo repositório (nome de ferramenta, URL, cabeçalho, segredo...). */
 export class ConnectorValidationError extends Error {
@@ -97,11 +108,13 @@ const connectorBase = {
   status: z.enum(CONNECTOR_STATUSES).optional(),
   lastError: z.string().max(2000).nullable().optional(),
 };
+const catalogId = z.string().regex(/^[a-z0-9_-]{1,64}$/, "id de catálogo inválido");
 
 const newConnectorSchema = z
   .object({
     kind: z.enum(CONNECTOR_KINDS),
     ...connectorBase,
+    catalogId: catalogId.nullable().optional(),
     secrets: secretsMap.optional(),
   })
   .superRefine((v, ctx) => checkConfig(v.kind, v.config, ctx));
@@ -138,10 +151,11 @@ export type NewConnector = {
   config?: Record<string, unknown>;
   status?: (typeof CONNECTOR_STATUSES)[number];
   lastError?: string | null;
+  catalogId?: string | null;
   secrets?: Record<string, ConnectorSecretInput>;
 };
 /** `secrets`: valor novo troca, `null` remove, ausente mantém. O `kind` não muda. */
-export type ConnectorPatch = Partial<Omit<NewConnector, "kind" | "secrets">> & {
+export type ConnectorPatch = Partial<Omit<NewConnector, "kind" | "secrets" | "catalogId">> & {
   secrets?: Record<string, ConnectorSecretInput | null>;
 };
 
@@ -240,6 +254,7 @@ const publicColumns = {
   secrets: connectors.secretsPreview,
   status: connectors.status,
   lastError: connectors.lastError,
+  catalogId: connectors.catalogId,
   createdAt: connectors.createdAt,
   updatedAt: connectors.updatedAt,
 };
@@ -313,8 +328,13 @@ export function connectorRepos(db: DbExecutor, workspaceId: string) {
             secretsPreview: preview,
             status: v.status ?? "unknown",
             lastError: v.lastError ?? null,
+            catalogId: v.catalogId ?? null,
           })
-          .returning(publicColumns);
+          .returning(publicColumns)
+          .catch((err: unknown) => {
+            if (isUniqueViolation(err)) throw new ConnectorCatalogConflictError();
+            throw err;
+          });
         if (!row) throw new Error("falha ao inserir conector");
         return row;
       },
@@ -361,6 +381,27 @@ export function connectorRepos(db: DbExecutor, workspaceId: string) {
           .returning(publicColumns);
         return row ?? null;
       },
+      /** Conector desta entrada do catálogo, se houver. */
+      getByCatalog: async (id: string): Promise<Connector | null> => {
+        const [row] = await db
+          .select(publicColumns)
+          .from(connectors)
+          .where(and(eq(connectors.catalogId, id), ownConnector));
+        return row ?? null;
+      },
+      /**
+       * Trava a linha até o fim da transação de quem chama (`FOR UPDATE`): só um refresh de token
+       * por vez (P10-2). Fora de transação não trava nada. `false` se o conector não existe.
+       */
+      lock: async (id: string): Promise<boolean> => {
+        if (!UUID_RE.test(id)) return false;
+        const rows = await db
+          .select({ id: connectors.id })
+          .from(connectors)
+          .where(and(eq(connectors.id, id), ownConnector))
+          .for("update");
+        return rows.length > 0;
+      },
       remove: async (id: string): Promise<boolean> => {
         if (!UUID_RE.test(id)) return false;
         const rows = await db
@@ -380,6 +421,88 @@ export function connectorRepos(db: DbExecutor, workspaceId: string) {
           .from(connectors)
           .where(and(eq(connectors.id, id), ownConnector));
         return row?.secrets ?? null;
+      },
+    },
+    connectorOauth: {
+      /** Cliente do registro dinâmico deste servidor de autorização (P10-2). */
+      getClient: async (issuer: string, redirectUri: string) => {
+        const [row] = await db
+          .select()
+          .from(connectorOauthClients)
+          .where(
+            and(
+              eq(connectorOauthClients.workspaceId, workspaceId),
+              eq(connectorOauthClients.issuer, issuer),
+              eq(connectorOauthClients.redirectUri, redirectUri),
+            ),
+          );
+        return row ?? null;
+      },
+      saveClient: async (input: {
+        issuer: string;
+        redirectUri: string;
+        clientId: string;
+        clientSecretEncrypted: string | null;
+      }) => {
+        const [row] = await db
+          .insert(connectorOauthClients)
+          .values({ workspaceId, ...input })
+          .onConflictDoUpdate({
+            target: [
+              connectorOauthClients.workspaceId,
+              connectorOauthClients.issuer,
+              connectorOauthClients.redirectUri,
+            ],
+            set: { clientId: input.clientId, clientSecretEncrypted: input.clientSecretEncrypted },
+          })
+          .returning();
+        if (!row) throw new Error("falha ao salvar cliente OAuth");
+        return row;
+      },
+      /** Esquece o cliente (o servidor recusou o client_id): o próximo login registra outro. */
+      removeClient: async (issuer: string, redirectUri: string): Promise<void> => {
+        await db
+          .delete(connectorOauthClients)
+          .where(
+            and(
+              eq(connectorOauthClients.workspaceId, workspaceId),
+              eq(connectorOauthClients.issuer, issuer),
+              eq(connectorOauthClients.redirectUri, redirectUri),
+            ),
+          );
+      },
+      createState: async (input: {
+        userId: string;
+        connectorId: string;
+        dataEncrypted: string;
+        expiresAt: Date;
+      }): Promise<string> => {
+        // Logins antigos do mesmo conector deixam de valer (só o último link funciona).
+        await db
+          .delete(connectorOauthStates)
+          .where(
+            and(
+              eq(connectorOauthStates.workspaceId, workspaceId),
+              eq(connectorOauthStates.connectorId, input.connectorId),
+            ),
+          );
+        const [row] = await db
+          .insert(connectorOauthStates)
+          .values({ workspaceId, ...input })
+          .returning({ id: connectorOauthStates.id });
+        if (!row) throw new Error("falha ao gravar o login OAuth");
+        return row.id;
+      },
+      /** Consome o login (uso único): apaga e devolve, mesmo vencido (quem chama confere). */
+      takeState: async (id: string) => {
+        if (!UUID_RE.test(id)) return null;
+        const [row] = await db
+          .delete(connectorOauthStates)
+          .where(
+            and(eq(connectorOauthStates.id, id), eq(connectorOauthStates.workspaceId, workspaceId)),
+          )
+          .returning();
+        return row ?? null;
       },
     },
     connectorTools: {

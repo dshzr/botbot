@@ -60,3 +60,11 @@ export {
   type PublicOriginInput,
   visitorExternalId,
 } from "./visitor.ts";
+export {
+  CONNECTOR_CATALOG,
+  type ConnectorCatalogEntry,
+  type ConnectorCatalogKind,
+  catalogAppEnv,
+  normalizeText,
+  suggestConnectors,
+} from "./connector-catalog.ts";
