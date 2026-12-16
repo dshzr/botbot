@@ -1,9 +1,10 @@
 "use client";
 
-import { LogOut, MessageCircle } from "lucide-react";
+import { LogOut } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { BotbotLogo } from "@/components/botbot-logo";
 import { SeletorTema } from "@/components/seletor-tema";
 import { Button } from "@/components/ui/button";
 import {
@@ -85,9 +86,7 @@ export function AppSidebar({ tema, isOwner, user, workspaceName }: Props) {
       >
         <SidebarHeader className="p-0">
           <Link href="/atendentes" className="flex items-center gap-2.5 px-2">
-            <span className="app-icon size-8">
-              <MessageCircle className="size-[18px]" strokeWidth={2.5} />
-            </span>
+            <BotbotLogo size={32} className="size-8 shrink-0" />
             <span className="min-w-0">
               <span className="block text-[15px] leading-tight font-semibold tracking-tight">
                 Botbot

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img">
+  <title>Botbot</title>
+  <defs>
+    <linearGradient id="bb-g" x1="4" y1="18" x2="48" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5ac8fa"/>
+      <stop offset=".55" stop-color="#0a84ff"/>
+      <stop offset="1" stop-color="#5e5ce6"/>
+    </linearGradient>
+    <mask id="bb-m" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#fff"/>
+      <path d="M14 18h24c5.5 0 10 4.5 10 10v14c0 5.5-4.5 10-10 10H22l-9 8v-8.3C7.8 50.8 4 46.8 4 42V28c0-5.5 4.5-10 10-10z" fill="#000" stroke="#000" stroke-width="7" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <path mask="url(#bb-m)" d="M30 4h20c5.5 0 10 4.5 10 10v12c0 5.5-4.5 10-10 10h-1v6l-8-6H30c-5.5 0-10-4.5-10-10V14c0-5.5 4.5-10 10-10z" fill="#a8d8ff"/>
+  <path d="M14 18h24c5.5 0 10 4.5 10 10v14c0 5.5-4.5 10-10 10H22l-9 8v-8.3C7.8 50.8 4 46.8 4 42V28c0-5.5 4.5-10 10-10z" fill="url(#bb-g)"/>
+  <rect x="16" y="29" width="5" height="10" rx="2.5" fill="#fff"/>
+  <rect x="29" y="29" width="5" height="10" rx="2.5" fill="#fff"/>
+</svg>

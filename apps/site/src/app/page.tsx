@@ -4,7 +4,6 @@ import {
   CalendarClock,
   DatabaseBackup,
   FileText,
-  Globe,
   Hand,
   History,
   Image,
@@ -19,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { BotbotLogo } from "@/components/botbot-logo";
 import { Contribute, Roadmap } from "@/components/community";
 import { HeroChat } from "@/components/hero-chat";
 import { HowItWorks } from "@/components/how-it-works";
@@ -78,9 +78,7 @@ function LinkedinIcon({ className = "size-4" }: { className?: string }) {
 function Logo() {
   return (
     <a href="#topo" className="flex items-center gap-2.5" aria-label="Botbot, início">
-      <span className="grid size-8 place-items-center rounded-[10px] bg-gradient-to-b from-[#3d9cff] to-brand shadow-[0_6px_20px_-4px_rgb(10_132_255/0.7)]">
-        <MessageCircle className="size-[18px]" strokeWidth={2.5} />
-      </span>
+      <BotbotLogo size={32} className="size-8 drop-shadow-[0_6px_16px_rgb(10_132_255/0.45)]" />
       <span className="text-[17px] font-semibold tracking-tight">Botbot</span>
     </a>
   );
@@ -411,9 +409,10 @@ function FinalCta() {
     <section className="relative mx-auto max-w-6xl px-6 py-32 text-center">
       <div className="glow pointer-events-none absolute left-1/2 top-1/2 -z-10 h-[420px] w-[700px] -translate-x-1/2 -translate-y-1/2" />
       <Reveal>
-        <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-gradient-to-b from-[#3d9cff] to-brand shadow-[0_16px_40px_-8px_rgb(10_132_255/0.8)]">
-          <Globe className="size-7" />
-        </span>
+        <BotbotLogo
+          size={72}
+          className="animate-float mx-auto size-18 drop-shadow-[0_16px_40px_rgb(10_132_255/0.6)]"
+        />
         <h2 className="text-gradient mx-auto mt-8 max-w-3xl text-4xl font-semibold tracking-[-0.03em] sm:text-6xl">
           Comece a atender com IA hoje
         </h2>

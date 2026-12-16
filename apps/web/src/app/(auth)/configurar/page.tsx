@@ -1,4 +1,3 @@
-import { Sparkles } from "lucide-react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AuthCard } from "@/components/auth-card";
@@ -13,7 +12,6 @@ export default async function ConfigurarPage() {
   if (!setup.needsOwner) redirect((await getIdentity()) ? "/atendentes" : "/entrar");
   return (
     <AuthCard
-      icon={Sparkles}
       title="Boas-vindas ao Botbot"
       description="Crie a conta do dono e dê um nome à sua empresa."
     >

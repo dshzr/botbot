@@ -1,4 +1,15 @@
-# Botbot
+<p align="center">
+  <img src=".github/botbot.svg" alt="Botbot" width="96" height="96">
+</p>
+
+<h1 align="center">Botbot</h1>
+
+<p align="center">
+  Atendentes de IA de código aberto para WhatsApp, site e equipe, no seu servidor.<br>
+  <a href="https://botbot.wellbuilders.com.br">Site</a> ·
+  <a href="https://github.com/dshzr/botbot/issues/new?template=problema.yml">Reportar um problema</a> ·
+  <a href="https://github.com/dshzr/botbot/issues/new?template=ideia.yml">Sugerir uma ideia</a>
+</p>
 
 Plataforma de atendentes de IA para atendimento ao cliente. Monorepo pnpm + Turborepo.
 
