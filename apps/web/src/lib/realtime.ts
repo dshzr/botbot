@@ -19,7 +19,12 @@ export type RealtimeEvent =
   | { type: "inbox.updated"; payload: { inbox: Record<string, unknown> } }
   /** Plano 5: QR novo para ler e código de pareamento, por caixa WhatsApp. */
   | { type: "whatsapp.qr"; payload: { inboxId: string; qr: string } }
-  | { type: "whatsapp.pairing_code"; payload: { inboxId: string; code: string } };
+  | { type: "whatsapp.pairing_code"; payload: { inboxId: string; code: string } }
+  /** Plano 8: Copiloto do dono (só chega aos sockets do dono). */
+  | { type: "copilot.delta"; payload: { threadId: string; text: string } }
+  | { type: "copilot.step"; payload: { threadId: string; step: Record<string, unknown> } }
+  | { type: "copilot.pending"; payload: { threadId: string; pending: Record<string, unknown> } }
+  | { type: "copilot.done"; payload: { threadId: string } };
 
 export type RealtimeStatus = "connecting" | "open" | "closed";
 
@@ -50,6 +55,10 @@ const EVENT_TYPES = new Set([
   "inbox.updated",
   "whatsapp.qr",
   "whatsapp.pairing_code",
+  "copilot.delta",
+  "copilot.step",
+  "copilot.pending",
+  "copilot.done",
 ]);
 
 /** Lê um quadro do WebSocket: `"ready"`, um evento conhecido ou `null` (ignorar). */

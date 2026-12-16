@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import type { CopilotStatus } from "./copilot";
 import type { Tema } from "./theme";
 
 // Só no servidor (componentes de servidor): fala direto com a API, repassando o cookie do
@@ -65,4 +66,15 @@ export async function serverGetJsonOrMissing<T>(
   if (res.status === 404) return { status: "not_found" };
   if (!res.ok) throw new Error(`GET ${path} → ${res.status}`);
   return { status: "ok", data: (await res.json()) as T };
+}
+
+/**
+ * Estado do Copiloto (Plano 8). Só o dono recebe 200; outro papel recebe 403 e a aba some.
+ */
+export async function getCopilotStatus(): Promise<CopilotStatus | "forbidden" | "unauthorized"> {
+  const res = await serverGet("/api/copilot/status");
+  if (res.status === 401) return "unauthorized";
+  if (res.status === 403) return "forbidden";
+  if (!res.ok) throw new Error(`GET /api/copilot/status → ${res.status}`);
+  return (await res.json()) as CopilotStatus;
 }

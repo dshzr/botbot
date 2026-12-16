@@ -18,11 +18,13 @@ import {
 import { apiFetch } from "@/lib/api";
 import type { Tema } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { isActive, NAV_ITEMS } from "./nav-items";
+import { isActive, navItemsFor } from "./nav-items";
 import { useHandoffCount } from "./realtime";
 
 type Props = {
   tema: Tema;
+  /** Dono da conta: mostra o Copiloto. */
+  isOwner: boolean;
   user: { name: string; email: string };
   workspaceName: string;
 };
@@ -73,7 +75,7 @@ function HandoffBadge({ className }: { className?: string }) {
   );
 }
 
-export function AppSidebar({ tema, user, workspaceName }: Props) {
+export function AppSidebar({ tema, isOwner, user, workspaceName }: Props) {
   const pathname = usePathname();
   return (
     <aside className="hidden md:sticky md:top-0 md:block md:h-svh md:w-(--sidebar-width) md:shrink-0 md:p-3">
@@ -99,7 +101,7 @@ export function AppSidebar({ tema, user, workspaceName }: Props) {
         <SidebarContent>
           <nav aria-label="Menu principal">
             <SidebarMenu className="gap-0.5">
-              {NAV_ITEMS.map((item) => {
+              {navItemsFor(isOwner).map((item) => {
                 const active = isActive(pathname, item.href);
                 return (
                   <SidebarMenuItem key={item.href}>
@@ -136,14 +138,14 @@ export function AppSidebar({ tema, user, workspaceName }: Props) {
 }
 
 /** Tab bar flutuante de vidro (celular), como a do iOS 27. */
-export function TabBar() {
+export function TabBar({ isOwner }: { isOwner: boolean }) {
   const pathname = usePathname();
   return (
     <nav
       aria-label="Abas"
       className="glass fixed inset-x-3 bottom-4 z-40 mx-auto flex max-w-lg justify-between rounded-full p-1.5 md:hidden"
     >
-      {NAV_ITEMS.map((item) => {
+      {navItemsFor(isOwner).map((item) => {
         const active = isActive(pathname, item.href);
         return (
           <Link
@@ -161,7 +163,7 @@ export function TabBar() {
                 <HandoffBadge className="absolute -top-1.5 -right-2.5 h-4 min-w-4 px-1 text-[10px]" />
               ) : null}
             </span>
-            {/* Sete abas não cabem com rótulo num iPhone: só ícone abaixo de 640px. */}
+            {/* Sete ou oito abas não cabem com rótulo num iPhone: só ícone abaixo de 640px. */}
             <span className="sr-only max-w-full truncate px-0.5 sm:not-sr-only">{item.curto}</span>
           </Link>
         );
