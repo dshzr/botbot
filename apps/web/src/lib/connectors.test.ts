@@ -352,6 +352,9 @@ describe("conectores: chamadas", () => {
     expect(connectorFailure(new ApiError(422, "endereco_nao_permitido")).message).toBe(
       "Esse endereço não é permitido (rede interna ou local).",
     );
+    expect(connectorFailure(new ApiError(409, "segredo_ilegivel")).message).toMatch(
+      /Não deu para ler o segredo salvo/,
+    );
     expect(connectorFailure(new ApiError(404, "nao_encontrado")).message).toBe(
       "Conector não encontrado. Recarregue a página.",
     );

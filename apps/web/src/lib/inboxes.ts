@@ -124,6 +124,8 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const COLOR = /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/;
 export const DEFAULT_COLOR = "#007aff";
 export const MAX_DOMAINS = 20;
+/** Mesmo limite da API (`MAX_PHONE_LIST` em `routes/inboxes.ts`). */
+export const MAX_PHONE_LIST = 1000;
 
 /** Modo com bot e sem atendente: a mensagem entra, mas ninguém responde (R-X). */
 export function needsAttendantWarning(mode: InboxMode, attendantId: string | null | ""): boolean {
@@ -320,8 +322,14 @@ export function validateForm(form: InboxForm, channel: InboxChannel): FieldError
     if (!isInt(form.staleReplyMinutes, 1, 1440)) {
       errors["config.staleReplyMinutes"] = MESSAGES.staleReplyMinutes;
     }
-    if (form.allowList.some((p) => !E164.test(p))) errors["config.allowList"] = MESSAGES.phoneList;
-    if (form.blockList.some((p) => !E164.test(p))) errors["config.blockList"] = MESSAGES.phoneList;
+    for (const key of ["allowList", "blockList"] as const) {
+      const list = form[key];
+      if (list.length > MAX_PHONE_LIST) {
+        errors[`config.${key}`] = `No máximo ${MAX_PHONE_LIST} números.`;
+      } else if (list.some((p) => !E164.test(p))) {
+        errors[`config.${key}`] = MESSAGES.phoneList;
+      }
+    }
   } else if (channel === "pagina_publica") {
     if (!SLUG_PATTERN.test(form.slug.trim())) errors["config.slug"] = MESSAGES.slug;
   } else {

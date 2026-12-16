@@ -53,7 +53,6 @@ export {
   type McpToolSuccess,
   type McpTransportKind,
 } from "./connectors/types.ts";
-export { type CostBilling, type CostUsage, costUsd } from "./cost.ts";
 export {
   buildCopilotTranscript,
   COPILOT_MAX_OUTPUT_TOKENS,
@@ -80,6 +79,7 @@ export {
   UNTRUSTED_TAG,
   untrustedBlock,
 } from "./copilot/untrusted.ts";
+export { type CostBilling, type CostUsage, costUsd } from "./cost.ts";
 export {
   bundledClaudeBin,
   type ClaudeCli,

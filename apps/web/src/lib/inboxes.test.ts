@@ -105,6 +105,17 @@ describe("caixas de entrada", () => {
     });
   });
 
+  it("listas de números do WhatsApp: no máximo 1000, como na API", () => {
+    const form = formFromInbox(inbox({ channel: "whatsapp_qr", config: {} }));
+    form.allowList = Array.from({ length: 1001 }, (_, i) => `+5511${String(900000000 + i)}`);
+    form.blockList = ["+5511988887777"];
+    const errors = validateForm(form, "whatsapp_qr");
+    expect(errors["config.allowList"]).toBe("No máximo 1000 números.");
+    expect(errors["config.blockList"]).toBeUndefined();
+    form.allowList = form.allowList.slice(0, 1000);
+    expect(validateForm(form, "whatsapp_qr")["config.allowList"]).toBeUndefined();
+  });
+
   it("erros da API viram mensagem em pt-BR no campo certo", () => {
     expect(inboxFailure(new ApiError(409, "slug_em_uso")).fields).toEqual({
       "config.slug": "Esse endereço já está em uso. Escolha outro.",

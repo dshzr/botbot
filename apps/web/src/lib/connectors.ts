@@ -593,6 +593,12 @@ export function connectorFailure(err: unknown): { fields: FieldErrors; message: 
     case "nao_encontrado":
     case "not_found":
       return { fields: {}, message: "Conector não encontrado. Recarregue a página." };
+    case "segredo_ilegivel":
+      return {
+        fields: {},
+        message:
+          "Não deu para ler o segredo salvo deste conector (a chave do servidor mudou). Edite o conector e informe o segredo de novo.",
+      };
     case "dados_invalidos":
     case "invalid_body": {
       const fields: FieldErrors = {};
